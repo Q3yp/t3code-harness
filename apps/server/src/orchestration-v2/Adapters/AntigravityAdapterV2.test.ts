@@ -1332,6 +1332,20 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+    readonly onPrompt?: (input: {
+      readonly ordinal: number;
+      readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
+      readonly send: (
+        update: EffectAcpSchema.SessionUpdate,
+      ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+      readonly usage: {
+        readonly sessionUpdate: "usage_update";
+        readonly used: number;
+        readonly size: number;
+      };
+      readonly steered: Deferred.Deferred<void>;
+      readonly releaseSteer: Deferred.Deferred<void>;
+    }) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
   },
 ) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1354,6 +1368,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     rawInput: { CommandLine: "node fetch_throughput.mjs", ...commandInput },
   } as const;
   let cancels = 0;
+  let runtimeStarts = 0;
   const prompts: Array<{
     readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
     readonly released: Deferred.Deferred<void> | undefined;
@@ -1373,6 +1388,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     selfInvocation,
     continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
     makeRuntime: (input) => {
+      runtimeStarts += 1;
       terminate = input.onTermination;
       return makeAntigravityAcpRuntime({
         ...input,
@@ -1406,6 +1422,16 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
               prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
               if (promptOptions?.dispatched !== undefined) {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
+              }
+              if (options?.onPrompt !== undefined && prompts.length > 1) {
+                return yield* options.onPrompt({
+                  ordinal: prompts.length,
+                  prompt: payload.prompt,
+                  send,
+                  usage,
+                  steered,
+                  releaseSteer,
+                });
               }
               if (prompts.length > 1) {
                 yield* Deferred.succeed(steered, undefined);
@@ -1564,7 +1590,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         ? Effect.die("the adapter must handle permission requests")
         : requestPermission(...args),
     cancels: () => cancels,
+    runtimeStarts: () => runtimeStarts,
     prompts,
+    releaseFirstPrompt: Deferred.succeed(steered, undefined),
     releaseSteer: Deferred.succeed(releaseSteer, undefined),
     runtimeDies: Effect.suspend(
       () =>
@@ -1719,6 +1747,448 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         "the silent command is no longer left as live activity on a settled run",
       );
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  // agy 1.5.17 holds session/prompt open while any non-daemon background command is alive.
+  // A silent command must still settle at the 30-minute hold bound by releasing the prompt slot
+  // without cancelling the agent or killing its running processes (including daemons), and a
+  // later completion of that command must still wake the thread.
+  it.effect(
+    "settles a silent command holding session/prompt open without cancelling or restarting, and wakes on late completion",
+    () =>
+      Effect.gen(function* () {
+        const daemon = {
+          toolCallId: "call_daemon",
+          kind: "execute",
+          title: "wsl -d H3-FastVideo -- sleep infinity",
+          rawInput: {
+            CommandLine: "wsl -d H3-FastVideo -- sleep infinity",
+            IsDaemon: true,
+            WaitMsBeforeAsync: 500,
+          },
+        } as const;
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.17", holdsFirstPrompt: true },
+          {
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_fetch",
+                kind: "execute",
+                title: "node fetch_throughput.mjs",
+                status: "in_progress",
+                rawInput: { CommandLine: "node fetch_throughput.mjs", WaitMsBeforeAsync: 10000 },
+              },
+              { sessionUpdate: "tool_call", ...daemon, status: "in_progress" },
+            ],
+          },
+        );
+        const { command, usage, offers, send, startTurn, until } = opened;
+        yield* startTurn(1, false);
+        const started = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === daemon.toolCallId,
+        );
+
+        // 20 silent minutes must not settle early while the command runs.
+        yield* TestClock.adjust("20 minutes");
+        assert.isFalse(
+          yield* Deferred.isDone(opened.prompts[0]!.released!),
+          "the open prompt must stay live before the 30-minute command hold expires",
+        );
+
+        // At 30 silent minutes, the hold releases the open prompt without cancelling or restarting.
+        yield* TestClock.adjust("10 minutes");
+        const settled = yield* until((event) => event.type === "turn.terminal");
+        const terminal = settled.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        assert.equal(terminal?.type === "turn.terminal" && terminal.failure, null);
+        assert.isTrue(
+          yield* Deferred.isDone(opened.prompts[0]!.released!),
+          "releasing the prompt frees the runtime for later turns without killing the agent",
+        );
+        assert.equal(
+          opened.cancels(),
+          0,
+          "settling on command hold must not cancel running commands",
+        );
+        assert.equal(
+          opened.runtimeStarts(),
+          1,
+          "settling on command hold must keep the runtime alive",
+        );
+        assert.lengthOf(offers, 0);
+        const commandItem = [...started, ...settled].findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        assert.isTrue(
+          commandItem?.type === "turn_item.updated" && commandItem.turnItem.status === "completed",
+        );
+
+        // Two hours later, a long silent command (such as a training run) finishes and wakes T3.
+        yield* TestClock.adjust("2 hours");
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Training complete.", exit_code: 0 },
+        });
+        assert.lengthOf(offers, 1, "a late completion must still wake the thread");
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Training finished cleanly." },
+        });
+        yield* send(usage);
+        yield* opened.releaseFirstPrompt;
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* startTurn(2, true);
+        yield* TestClock.adjust("3 seconds");
+        const wakeRun = yield* until((event) => event.type === "turn.terminal");
+        const wakeTerminal = wakeRun.at(-1);
+        assert.equal(wakeTerminal?.type === "turn.terminal" && wakeTerminal.status, "completed");
+        assert.include(JSON.stringify(wakeRun), "Training finished cleanly.");
+        assert.equal(opened.runtimeStarts(), 1);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps a pre-settle command with periodic progress open past the 30-minute hold bound",
+    () =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.17", holdsFirstPrompt: true },
+        );
+        const { command, usage, offers, send, startTurn, until } = opened;
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+
+        for (const step of [10, 20, 30, 40]) {
+          yield* TestClock.adjust("10 minutes");
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            ...command,
+            status: "in_progress",
+            rawOutput: { output: `epoch ${step}` },
+          });
+          assert.isFalse(
+            yield* Deferred.isDone(opened.prompts[0]!.released!),
+            `progress at ${step}m must keep the prompt open`,
+          );
+        }
+
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Training complete.", exit_code: 0 },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Epoch 40 finished." },
+        });
+        yield* send(usage);
+        yield* opened.releaseFirstPrompt;
+        const run = yield* until((event) => event.type === "turn.terminal");
+        const terminal = run.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        assert.include(JSON.stringify(run), "Epoch 40 finished.");
+        assert.isFalse(yield* Deferred.isDone(opened.prompts[0]!.released!));
+        assert.equal(opened.cancels(), 0);
+        assert.lengthOf(offers, 0);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps a pre-settle schedule or unanswered question open past the 30-minute command hold",
+    () =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.17", holdsFirstPrompt: true },
+          {
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_schedule",
+                kind: "other",
+                title: "Run schedule",
+                status: "in_progress",
+                rawInput: { DurationSeconds: 3600, Prompt: "Continue the task" },
+              },
+            ],
+          },
+        );
+        const { usage, send, startTurn, until } = opened;
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "call_schedule",
+        );
+
+        yield* TestClock.adjust("61 minutes");
+        assert.isFalse(
+          yield* Deferred.isDone(opened.prompts[0]!.released!),
+          "a scheduled timer must not be settled by the command hold",
+        );
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call_schedule",
+          status: "completed",
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Schedule resumed." },
+        });
+        yield* send(usage);
+        yield* opened.releaseFirstPrompt;
+        const run = yield* until((event) => event.type === "turn.terminal");
+        const terminal = run.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        assert.include(JSON.stringify(run), "Schedule resumed.");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps an unanswered question open alongside a pre-settle silent command past 30 minutes",
+    () =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.17", holdsFirstPrompt: true },
+        );
+        const { command, usage, send, startTurn, until, requestPermission } = opened;
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        const question = yield* requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: { toolCallId: "interaction_1", kind: "other", title: "Which port?" },
+            options: [
+              { optionId: "3000", name: "3000", kind: "allow_once" },
+              { optionId: "8080", name: "8080", kind: "allow_once" },
+            ],
+          },
+          { requestId: "question-pre-settle-1", method: "session/request_permission" },
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* TestClock.adjust("31 minutes");
+        assert.isFalse(
+          yield* Deferred.isDone(opened.prompts[0]!.released!),
+          "an unanswered question must keep the prompt open past the command hold bound",
+        );
+        yield* Fiber.interrupt(question);
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Answered after question." },
+        });
+        yield* send(usage);
+        yield* opened.releaseFirstPrompt;
+        const run = yield* until((event) => event.type === "turn.terminal");
+        const terminal = run.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        assert.include(JSON.stringify(run), "Answered after question.");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // While a prior turn's hung command still lives inside agy 1.5.17, subsequent turns also have
+  // their session/prompt held open after replying. They must settle softly without restarting
+  // the runtime (protecting live daemons), while a turn that never replies still fails at 15 min.
+  it.effect(
+    "settles follow-up turns softly while a prior silent command still runs, but fails a frozen turn with no reply",
+    () =>
+      Effect.gen(function* () {
+        const prompt2Gate = yield* Deferred.make<void>();
+        const prompt3Gate = yield* Deferred.make<void>();
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          { agentVersion: "1.5.17", holdsFirstPrompt: true },
+          {
+            onPrompt: ({ ordinal, send, usage, steered }) =>
+              Effect.gen(function* () {
+                if (ordinal === 2) {
+                  // agy answers Turn 1's superseded prompt when Turn 2 arrives, replies to Turn 2,
+                  // and keeps Turn 2's prompt open because Turn 1's leaked command is still alive.
+                  yield* Deferred.succeed(steered, undefined);
+                  yield* send({
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "Follow-up reply." },
+                  });
+                  yield* send(usage);
+                  yield* Deferred.await(prompt2Gate);
+                  return { stopReason: "end_turn" as const };
+                }
+                // Turn 3 simulates a genuine freeze: no reply and no usage_update.
+                yield* Deferred.succeed(prompt2Gate, undefined);
+                yield* Deferred.await(prompt3Gate);
+                return { stopReason: "end_turn" as const };
+              }),
+          },
+        );
+        yield* opened.startTurn(1, false);
+        yield* opened.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+        );
+        yield* TestClock.adjust("30 minutes");
+        const turn1Terminal = (yield* opened.throughTerminal).at(-1);
+        assert.equal(turn1Terminal?.type === "turn.terminal" && turn1Terminal.status, "completed");
+        assert.equal(opened.runtimeStarts(), 1);
+
+        // Turn 2 finishes replying and settles softly without failing or restarting the runtime.
+        yield* opened.startTurn(2, false);
+        yield* opened.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text.includes("Follow-up reply."),
+        );
+        yield* TestClock.adjust("15 minutes");
+        const turn2Terminal = (yield* opened.throughTerminal).at(-1);
+        assert.equal(turn2Terminal?.type === "turn.terminal" && turn2Terminal.status, "completed");
+        assert.isTrue(yield* Deferred.isDone(opened.prompts[1]!.released!));
+        assert.equal(opened.cancels(), 0);
+        assert.equal(
+          opened.runtimeStarts(),
+          1,
+          "follow-up soft settle must keep the runtime alive",
+        );
+
+        // Turn 3 sends nothing at all and must still fail on inactivity at 15 minutes.
+        yield* opened.startTurn(3, false);
+        yield* TestClock.adjust("15 minutes");
+        const turn3Terminal = (yield* opened.throughTerminal).at(-1);
+        assert.equal(turn3Terminal?.type === "turn.terminal" && turn3Terminal.status, "failed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each([
+    { label: "already reported", reported: true },
+    { label: "still working", reported: false },
+  ] as const)(
+    "handles a pre-settle silent command alongside a native subagent that is $label",
+    ({ reported }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-pre-settle-subagent-",
+        });
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const write = (directory: string, name: string, value: unknown) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        yield* write(records("mock-session-1", "subagents"), "child-1.json", {});
+        yield* write(records("child-1", "messages"), "launch.json", {
+          sender: "mock-session-1",
+          sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
+        });
+        if (reported) {
+          yield* write(records("mock-session-1", "messages"), "report.json", {
+            sender: "child-1",
+          });
+        }
+        const opened = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          profile,
+          { agentVersion: "1.5.17", holdsFirstPrompt: true },
+          {
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_research",
+                kind: "other",
+                title: "Run invoke_subagent",
+                status: "completed",
+                rawInput: { TypeName: "research", Role: "Researcher", Prompt: "Read it" },
+              },
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_fetch",
+                kind: "execute",
+                title: "node fetch_throughput.mjs",
+                status: "in_progress",
+                rawInput: { CommandLine: "node fetch_throughput.mjs", WaitMsBeforeAsync: 10000 },
+              },
+            ],
+          },
+        );
+        yield* opened.startTurn(1, false);
+        yield* opened.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === opened.command.toolCallId,
+        );
+
+        yield* TestClock.adjust("30 minutes");
+        if (reported) {
+          const run = yield* opened.throughTerminal;
+          const terminal = run.at(-1);
+          assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+          assert.isTrue(yield* Deferred.isDone(opened.prompts[0]!.released!));
+          assert.equal(opened.cancels(), 0);
+          return;
+        }
+
+        // Wait for the 30-minute hold check's disk read to finish under the callback permit
+        // before writing report.json; available_commands_update is not prompt progress.
+        yield* opened.send({
+          sessionUpdate: "available_commands_update",
+          availableCommands: [],
+        });
+        yield* TestClock.adjust("5 minutes");
+        assert.isFalse(
+          yield* Deferred.isDone(opened.prompts[0]!.released!),
+          "a still-working native subagent must keep the turn open past the command hold bound",
+        );
+        yield* write(records("mock-session-1", "messages"), "report.json", { sender: "child-1" });
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Subagent and command both finished." },
+        });
+        yield* opened.send(opened.usage);
+        yield* opened.releaseFirstPrompt;
+        const run = yield* opened.throughTerminal;
+        const terminal = run.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        assert.include(JSON.stringify(run), "Subagent and command both finished.");
+      }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("keeps a silent scheduled wake in its run past the command hold bound", () =>

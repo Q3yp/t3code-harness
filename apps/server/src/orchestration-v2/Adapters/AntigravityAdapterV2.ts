@@ -266,8 +266,9 @@ export function makeAntigravityAcpAdapterFlavor(
     wakeOnDetachedRequest: true,
     replyEndsWithUsageUpdate: true,
     toolOutlivesPrompt: antigravityToolOutlivesPrompt,
-    // agy sometimes loses the terminal update or wake for a background command, which would
-    // hold the turn in Working forever. 30 minutes still leaves long commands room.
+    // agy sometimes loses a background command's terminal update or holds session/prompt open
+    // while a command sits silent, which would keep the turn in Working forever. 30 minutes leaves
+    // long commands room and settles without cancelling the agent or killing its running processes.
     postSettleCommandHold: {
       timeout: "30 minutes",
       isCommand: antigravityCommandOutlivesPrompt,
