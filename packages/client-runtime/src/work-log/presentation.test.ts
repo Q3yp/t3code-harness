@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import {
   applyLiveThinkingTimer,
   createInitialLiveThinkingDisplay,
+  createLiveThinkingController,
   LIVE_THINKING_BUFFER_MS,
   LIVE_THINKING_CLEAR_MS,
   LIVE_THINKING_LINE_INTERVAL_MS,
@@ -13,6 +14,8 @@ import {
   liveThinkingBlocks,
   planLiveThinkingTimer,
   reconcileLiveThinkingDisplay,
+} from "./liveThinking.js";
+import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolItemForDisplay,
@@ -637,5 +640,103 @@ describe("workEntriesViewedImages", () => {
         read("again", "/repo/a.png", "completed"),
       ]),
     ).toEqual(["/repo/a.png", "/repo/b.png"]);
+  });
+});
+
+describe("createLiveThinkingController", () => {
+  it("matches full liveThinkingBlocks across character-by-character incremental streaming", () => {
+    const fullText = [
+      "**Checking settings**",
+      "",
+      "First sentence inspects SettingsPanels.tsx. Second sentence checks mobile.",
+      "",
+      "**Designing reveal**",
+      "",
+      "Keep the viewport height fixed. Replace blocks cleanly without jumps.",
+    ].join("\n");
+
+    const controller = createLiveThinkingController({ maxVisualWidth: 56 });
+    for (let length = 1; length <= fullText.length; length += 1) {
+      const prefix = fullText.slice(0, length);
+      controller.update({
+        scopeKey: "t1:r1",
+        text: prefix,
+        active: true,
+        reducedMotion: true,
+        paused: false,
+      });
+      const expected = liveThinkingBlocks(prefix, { maxVisualWidth: 56 }).at(-1);
+      const snapshot = controller.getSnapshot();
+      if (!expected) {
+        expect(snapshot).toBeNull();
+      } else {
+        expect(snapshot?.blockKey).toBe(`t1:r1:${expected.key}`);
+        expect(snapshot?.heading).toBe(expected.heading);
+        expect(snapshot?.visibleLines).toEqual(expected.lines);
+      }
+    }
+    controller.dispose();
+  });
+
+  it("reveals lines on schedule, dwells before clearing, and swaps to the next block", () => {
+    let clock = 0;
+    const timers: Array<{ id: number; at: number; fn: () => void }> = [];
+    let nextId = 1;
+    const controller = createLiveThinkingController({
+      now: () => clock,
+      setTimeout: (fn, delayMs) => {
+        const id = nextId++;
+        timers.push({ id, at: clock + delayMs, fn });
+        return id as unknown as ReturnType<typeof globalThis.setTimeout>;
+      },
+      clearTimeout: (handle) => {
+        const idx = timers.findIndex((entry) => entry.id === (handle as unknown as number));
+        if (idx >= 0) timers.splice(idx, 1);
+      },
+    });
+    const advanceBy = (ms: number) => {
+      clock += ms;
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at);
+        const next = timers[0];
+        if (!next || next.at > clock) break;
+        timers.shift();
+        next.fn();
+      }
+    };
+
+    controller.update({
+      scopeKey: "t1:r1",
+      text: "**Step 1**\n\nAlpha. Beta.",
+      active: true,
+      reducedMotion: false,
+      paused: false,
+    });
+    expect(controller.getSnapshot()?.showHeading).toBe(true);
+    expect(controller.getSnapshot()?.visibleLines).toHaveLength(0);
+
+    advanceBy(LIVE_THINKING_LINE_INTERVAL_MS);
+    expect(controller.getSnapshot()?.visibleLines.map((line) => line.text)).toEqual(["Alpha."]);
+
+    advanceBy(LIVE_THINKING_LINE_INTERVAL_MS);
+    expect(controller.getSnapshot()?.visibleLines.map((line) => line.text)).toEqual([
+      "Alpha.",
+      "Beta.",
+    ]);
+
+    controller.update({
+      scopeKey: "t1:r1",
+      text: "**Step 1**\n\nAlpha. Beta.\n\n**Step 2**\n\nGamma finished.",
+      active: true,
+      reducedMotion: false,
+      paused: false,
+    });
+    expect(controller.getSnapshot()?.blockKey).toBe("t1:r1:0");
+    advanceBy(LIVE_THINKING_MIN_DWELL_MS);
+    expect(controller.getSnapshot()?.phase).toBe("clearing");
+    advanceBy(LIVE_THINKING_CLEAR_MS);
+    expect(controller.getSnapshot()?.blockKey).toBe("t1:r1:1");
+    expect(controller.getSnapshot()?.phase).toBe("showing");
+    controller.dispose();
   });
 });

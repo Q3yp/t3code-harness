@@ -170,6 +170,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   buildAgentWorkspacesInstructions,
+  buildMasterAssistantInstructions,
   buildWorkspaceInstructions,
 } from "@t3tools/provider-core/server/runtimeInstructions";
 
@@ -992,10 +993,21 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
     const agentWorkspaceInstructions = buildAgentWorkspacesInstructions(input.runtimePolicy);
+    const masterAssistantInstructions = buildMasterAssistantInstructions(input.runtimePolicy);
     const workspaceContext =
-      workspaceInstructions === "" && agentWorkspaceInstructions === ""
+      workspaceInstructions === "" &&
+      agentWorkspaceInstructions === "" &&
+      masterAssistantInstructions === ""
         ? undefined
         : {
+            ...(masterAssistantInstructions === ""
+              ? {}
+              : {
+                  t3_code_master_assistant: {
+                    kind: "application" as const,
+                    value: masterAssistantInstructions,
+                  },
+                }),
             ...(workspaceInstructions === ""
               ? {}
               : {

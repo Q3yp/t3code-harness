@@ -633,11 +633,32 @@ export function LiveWorkEntryTimelineRow({
   const rawThoughtDetail = row.thought && !row.expanded ? (row.thought.detail ?? "").trim() : "";
   const showStreamingThought = ctx.streamLiveThinking && rawThoughtDetail !== "";
   const thoughtLine =
-    row.thought && !row.expanded
+    row.thought && !row.expanded && (!showStreamingThought || failed)
       ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
       : "";
   const hasThoughtPreview = showStreamingThought || thoughtLine !== "";
   const thoughtIsStatus = hasThoughtPreview && row.entry === row.thought;
+  const thoughtActive =
+    row.active && (thoughtIsStatus || row.thought?.toolLifecycleStatus === "inProgress");
+  const thoughtHeadingLabel = thoughtActive ? gt("Thinking") : gt("Thought");
+  const streamingThought =
+    showStreamingThought && row.thought ? (
+      <LiveThinkingStream
+        scopeKey={`${ctx.routeThreadKey}:${row.thought.id}`}
+        text={row.thought.detail ?? ""}
+        active={thoughtActive}
+      />
+    ) : null;
+  const brainIcon = (
+    <span className="flex size-4 items-center justify-center text-icon-muted">
+      <ToolActivityIconView
+        icon={undefined}
+        fallbackName="brain"
+        className="block size-4 shrink-0 stroke-2"
+        muted
+      />
+    </span>
+  );
 
   return (
     <button
@@ -656,64 +677,25 @@ export function LiveWorkEntryTimelineRow({
       aria-expanded={row.expanded}
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
-      {showStreamingThought && row.thought ? (
+      {streamingThought ? (
         thoughtIsStatus ? (
           <>
             <LiveActivityRow
-              label={row.active ? gt("Thinking") : gt("Thought")}
+              label={thoughtHeadingLabel}
               iconName="brain"
               failed={failed}
               active={row.active}
             />
-            <div className="w-full py-1 ps-8 pe-1">
-              <LiveThinkingStream
-                key={`${ctx.routeThreadKey}:${row.thought.id}`}
-                scopeKey={`${ctx.routeThreadKey}:${row.thought.id}`}
-                text={row.thought.detail ?? ""}
-                active={row.active}
-              />
-            </div>
+            <div className="w-full py-1 ps-8 pe-1">{streamingThought}</div>
           </>
         ) : (
-          <WorkLogRow
-            icon={
-              <span className="flex size-4 items-center justify-center text-icon-muted">
-                <ToolActivityIconView
-                  icon={undefined}
-                  fallbackName="brain"
-                  className="block size-4 shrink-0 stroke-2"
-                  muted
-                />
-              </span>
-            }
-            label={
-              row.active && row.thought.toolLifecycleStatus === "inProgress"
-                ? gt("Thinking")
-                : gt("Thought")
-            }
-          >
-            <div className="ms-7 px-0.5 py-1">
-              <LiveThinkingStream
-                key={`${ctx.routeThreadKey}:${row.thought.id}`}
-                scopeKey={`${ctx.routeThreadKey}:${row.thought.id}`}
-                text={row.thought.detail ?? ""}
-                active={row.active && row.thought.toolLifecycleStatus === "inProgress"}
-              />
-            </div>
+          <WorkLogRow icon={brainIcon} label={thoughtHeadingLabel}>
+            <div className="ms-7 px-0.5 py-1">{streamingThought}</div>
           </WorkLogRow>
         )
       ) : hasThoughtPreview ? (
         <WorkLogRow
-          icon={
-            <span className="flex size-4 items-center justify-center text-icon-muted">
-              <ToolActivityIconView
-                icon={undefined}
-                fallbackName="brain"
-                className="block size-4 shrink-0 stroke-2"
-                muted
-              />
-            </span>
-          }
+          icon={brainIcon}
           label={
             <span className="line-clamp-4">
               <ChatMarkdown
@@ -728,15 +710,11 @@ export function LiveWorkEntryTimelineRow({
           wrapLabel
         />
       ) : null}
-      {showStreamingThought && thoughtIsStatus ? null : (
+      {streamingThought && thoughtIsStatus ? null : (
         <LiveActivityRow
           label={
             thoughtIsStatus ? (
-              row.active ? (
-                gt("Thinking")
-              ) : (
-                gt("Thought")
-              )
+              thoughtHeadingLabel
             ) : row.entry.itemType === "reasoning" ? (
               <ChatMarkdown
                 inline

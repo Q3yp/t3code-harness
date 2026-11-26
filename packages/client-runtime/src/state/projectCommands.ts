@@ -139,6 +139,36 @@ export function createProjectEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
       JSON.stringify([environmentId, input.projectId]),
   };
+  const createEnsureProjectCommand = <
+    Tag extends typeof WS_METHODS.projectsEnsureScratch | typeof WS_METHODS.projectsEnsureMaster,
+    NotLoadedError,
+  >(config: {
+    readonly label: string;
+    readonly tag: Tag;
+    readonly notLoadedError: (projectId: ProjectId) => NotLoadedError;
+  }) =>
+    createEnvironmentCommand(runtime, {
+      label: config.label,
+      execute: (input: EnvironmentRpcInput<Tag>, registry, environmentId) =>
+        request(config.tag, input).pipe(
+          Effect.flatMap(({ projectId }) =>
+            AtomRegistry.toStream(registry, options.projectAtom({ environmentId, projectId })).pipe(
+              Stream.filter(Predicate.isNotNull),
+              Stream.runHead,
+              Effect.timeoutOption("10 seconds"),
+              Effect.map(Option.flatten),
+              Effect.flatMap(
+                Option.match({
+                  onSome: Effect.succeed,
+                  onNone: () => Effect.fail(config.notLoadedError(projectId)),
+                }),
+              ),
+            ),
+          ),
+        ),
+      scheduler: projectScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    });
   return {
     fileMetadata: fileMetadata.metadata,
     fileMetadataThread: fileMetadata.retainThread,
@@ -202,59 +232,17 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: projectConcurrency,
     }),
-    // Finds or creates the environment's Scratch project and resolves once the
+    // Finds or creates the environment's Scratch/Master project and resolves once the
     // project is in the client store, since drafts key off its stored path.
-    openScratch: createEnvironmentCommand(runtime, {
+    openScratch: createEnsureProjectCommand({
       label: "environment-data:projects:open-scratch",
-      execute: (
-        input: EnvironmentRpcInput<typeof WS_METHODS.projectsEnsureScratch>,
-        registry,
-        environmentId,
-      ) =>
-        request(WS_METHODS.projectsEnsureScratch, input).pipe(
-          Effect.flatMap(({ projectId }) =>
-            AtomRegistry.toStream(registry, options.projectAtom({ environmentId, projectId })).pipe(
-              Stream.filter(Predicate.isNotNull),
-              Stream.runHead,
-              Effect.timeoutOption("10 seconds"),
-              Effect.map(Option.flatten),
-              Effect.flatMap(
-                Option.match({
-                  onSome: Effect.succeed,
-                  onNone: () => Effect.fail(new ScratchProjectNotLoadedError({ projectId })),
-                }),
-              ),
-            ),
-          ),
-        ),
-      scheduler: projectScheduler,
-      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+      tag: WS_METHODS.projectsEnsureScratch,
+      notLoadedError: (projectId) => new ScratchProjectNotLoadedError({ projectId }),
     }),
-    openMaster: createEnvironmentCommand(runtime, {
+    openMaster: createEnsureProjectCommand({
       label: "environment-data:projects:open-master",
-      execute: (
-        input: EnvironmentRpcInput<typeof WS_METHODS.projectsEnsureMaster>,
-        registry,
-        environmentId,
-      ) =>
-        request(WS_METHODS.projectsEnsureMaster, input).pipe(
-          Effect.flatMap(({ projectId }) =>
-            AtomRegistry.toStream(registry, options.projectAtom({ environmentId, projectId })).pipe(
-              Stream.filter(Predicate.isNotNull),
-              Stream.runHead,
-              Effect.timeoutOption("10 seconds"),
-              Effect.map(Option.flatten),
-              Effect.flatMap(
-                Option.match({
-                  onSome: Effect.succeed,
-                  onNone: () => Effect.fail(new MasterProjectNotLoadedError({ projectId })),
-                }),
-              ),
-            ),
-          ),
-        ),
-      scheduler: projectScheduler,
-      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+      tag: WS_METHODS.projectsEnsureMaster,
+      notLoadedError: (projectId) => new MasterProjectNotLoadedError({ projectId }),
     }),
     createNew: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:create-new",

@@ -57,7 +57,6 @@ import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
-import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
@@ -1600,37 +1599,18 @@ const layerToolExposure = Layer.effect(
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
     const exposure = yield* McpToolExposure.McpToolExposure;
-    const masterAssistant = Option.getOrUndefined(
-      yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
-    );
-    const threadManagement = Option.getOrUndefined(
-      yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService),
-    );
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const threadScope = Option.getOrUndefined(scope)?.thread;
       const providerSessionId = threadScope?.providerSessionId;
-      const checkIsMaster = () =>
-        masterAssistant !== undefined && threadManagement !== undefined && threadScope !== undefined
-          ? threadManagement.getThreadShell(threadScope.threadId).pipe(
-              Effect.flatMap((shell) =>
-                shell === null
-                  ? Effect.succeed(false)
-                  : masterAssistant.isMasterProject(shell.projectId),
-              ),
-              Effect.orElseSucceed(() => false),
-            )
-          : Effect.succeed(false);
-      if (target === "create_threads" && (yield* checkIsMaster())) {
-        return false;
-      }
       if (headers[MCP_TOOL_EXPOSURE_HEADER] !== "deferred" || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH;
       }
-      if (exposure.isListed(providerSessionId, target)) return true;
-      return exposure.isListed(providerSessionId, target, { isMaster: yield* checkIsMaster() });
+      return exposure.isListed(providerSessionId, target, {
+        isMaster: threadScope?.isMaster === true,
+      });
     });
   }),
   { global: true },

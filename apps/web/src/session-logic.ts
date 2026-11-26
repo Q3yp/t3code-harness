@@ -23,13 +23,7 @@ import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/tool
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
-import {
-  compactDynamicToolOutput,
-  htmlRenderFromToolItem,
-  mcpAppFromToolItem,
-  sentMessageFromToolItem,
-} from "@t3tools/shared/toolOutput";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import {
   contextCompactionLabel,
   workEntryIndicatesToolFailure,
@@ -42,7 +36,13 @@ import type {
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
-import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  buildServerTurnItemDedupeIndex,
+  classifyCompletedDynamicToolItem,
+  serverTurnItemDedupeIndexEqual,
+  turnItemIsWorkspacePreparation,
+  type ServerTurnItemDedupeIndex,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 
 import {
   isImageAttachment,
@@ -557,10 +557,12 @@ export interface TimelineEntriesInput {
 export interface TimelineEntriesProjection {
   readonly input: TimelineEntriesInput;
   readonly entries: TimelineEntry[];
+  readonly dedupeIndex?: ServerTurnItemDedupeIndex;
 }
 
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
+  sharedDedupeIndex?: ServerTurnItemDedupeIndex,
 ): TimelineEntry[] {
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
@@ -595,24 +597,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         : [],
     ),
   );
-  // Pre-scan server-authored turn items so redundant harness dynamic_tool rows are hidden
-  // while keeping failed calls and legacy threads (without server items) visible.
-  const serverHtmlRenderAttachmentIds = new Set<string>();
-  const runsWithServerHtmlRender = new Set<RunId>();
-  const runsWithServerSentMessage = new Set<RunId>();
-  const runsWithWorkspaceHandoff = new Set<RunId>();
-  let hasServerSentMessageWithoutRun = false;
-  for (const { item } of input.visibleTurnItems) {
-    if (item.type === "html_render") {
-      serverHtmlRenderAttachmentIds.add(item.htmlRender.attachmentId);
-      if (item.runId !== null) runsWithServerHtmlRender.add(item.runId);
-    } else if (item.type === "sent_message") {
-      if (item.runId !== null) runsWithServerSentMessage.add(item.runId);
-      else hasServerSentMessageWithoutRun = true;
-    } else if (item.type === "workspace_handoff" && item.runId !== null) {
-      runsWithWorkspaceHandoff.add(item.runId);
-    }
-  }
+  const dedupeIndex = sharedDedupeIndex ?? buildServerTurnItemDedupeIndex(input.visibleTurnItems);
 
   for (const row of input.visibleTurnItems) {
     const { item } = row;
@@ -740,78 +725,30 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
 
     if (item.type === "dynamic_tool" && item.status === "completed") {
-      const t3ToolId = resolveT3McpToolId(item.toolName);
-      const compactOutput = compactDynamicToolOutput(item.output);
-      if (compactOutput?.isError !== true) {
-        if (
-          t3ToolId === "html_render" &&
-          ((item.runId !== null && runsWithServerHtmlRender.has(item.runId)) ||
-            (htmlRenderFromToolItem(item)?.attachmentId !== undefined &&
-              serverHtmlRenderAttachmentIds.has(htmlRenderFromToolItem(item)!.attachmentId)))
-        ) {
-          continue;
-        }
-        if (
-          t3ToolId === "send_to_user" &&
-          (item.runId !== null
-            ? runsWithServerSentMessage.has(item.runId)
-            : hasServerSentMessageWithoutRun)
-        ) {
-          continue;
-        }
-        if (
-          (t3ToolId === "workspace_activate" || t3ToolId === "workspace_clear") &&
-          item.runId !== null &&
-          runsWithWorkspaceHandoff.has(item.runId) &&
-          !(
-            t3ToolId === "workspace_activate" &&
-            (compactOutput?.alreadyActive === true ||
-              compactOutput?.continuationStatus === "skipped")
-          )
-        ) {
-          continue;
-        }
-      }
-    }
-
-    const htmlRender =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? htmlRenderFromToolItem(item)
-        : undefined;
-    if (htmlRender !== undefined) {
-      if (serverHtmlRenderAttachmentIds.has(htmlRender.attachmentId)) continue;
-      entries.push({
-        id: item.id,
-        kind: "html-render",
-        createdAt,
-        runId: item.runId,
-        htmlRender,
-        ...attemptMetadata,
-      });
-      continue;
-    }
-
-    const sentMessage =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? sentMessageFromToolItem(item)
-        : undefined;
-    if (sentMessage !== undefined) {
-      if (
-        item.runId !== null
-          ? runsWithServerSentMessage.has(item.runId)
-          : hasServerSentMessageWithoutRun
-      ) {
+      const classified = classifyCompletedDynamicToolItem(item, dedupeIndex);
+      if (classified.kind === "suppressed") continue;
+      if (classified.kind === "html-render") {
+        entries.push({
+          id: item.id,
+          kind: "html-render",
+          createdAt,
+          runId: item.runId,
+          htmlRender: classified.htmlRender,
+          ...attemptMetadata,
+        });
         continue;
       }
-      entries.push({
-        id: item.id,
-        kind: "sent-message",
-        createdAt,
-        runId: item.runId,
-        text: sentMessage,
-        ...attemptMetadata,
-      });
-      continue;
+      if (classified.kind === "sent-message") {
+        entries.push({
+          id: item.id,
+          kind: "sent-message",
+          createdAt,
+          runId: item.runId,
+          text: classified.text,
+          ...attemptMetadata,
+        });
+        continue;
+      }
     }
 
     if (STANDALONE_V2_ITEM_TYPES.has(item.type)) {
@@ -1055,8 +992,11 @@ function samePlanStatuses(
 function reuseTimelineEntries(
   input: TimelineEntriesInput,
   previous: TimelineEntriesProjection,
+  nextDedupeIndex: ServerTurnItemDedupeIndex,
 ): TimelineEntry[] | null {
   const before = previous.input;
+  const previousDedupeIndex =
+    previous.dedupeIndex ?? buildServerTurnItemDedupeIndex(before.visibleTurnItems);
   if (
     input.visibleTurnItems.length < before.visibleTurnItems.length ||
     !shallow(input.optimisticMessages, before.optimisticMessages) ||
@@ -1065,6 +1005,7 @@ function reuseTimelineEntries(
     !shallow(input.attempts, before.attempts) ||
     !shallow(input.nodes, before.nodes) ||
     !samePlanStatuses(input.plans, before.plans) ||
+    !serverTurnItemDedupeIndexEqual(nextDedupeIndex, previousDedupeIndex) ||
     input.resolve !== before.resolve
   ) {
     return null;
@@ -1113,12 +1054,15 @@ function reuseTimelineEntries(
   const rederived =
     changedItems.length === 0
       ? []
-      : deriveTimelineEntriesFromVisibleTurnItems({
-          ...input,
-          visibleTurnItems: changedItems,
-          optimisticMessages: [],
-          anchoredMessages: [],
-        });
+      : deriveTimelineEntriesFromVisibleTurnItems(
+          {
+            ...input,
+            visibleTurnItems: changedItems,
+            optimisticMessages: [],
+            anchoredMessages: [],
+          },
+          nextDedupeIndex,
+        );
   if (
     rederived.length !== changedItems.length ||
     rederived.some((entry, index) => entry.id !== changedItems[index]!.item.id)
@@ -1154,10 +1098,13 @@ function reuseTimelineEntries(
   if (rederivedCount !== rederivedEntries.size) return null;
   if (appended) {
     entries.push(
-      ...deriveTimelineEntriesFromVisibleTurnItems({
-        ...input,
-        visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
-      }),
+      ...deriveTimelineEntriesFromVisibleTurnItems(
+        {
+          ...input,
+          visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
+        },
+        nextDedupeIndex,
+      ),
     );
   }
   return entries;
@@ -1167,11 +1114,12 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   input: TimelineEntriesInput,
   previous: TimelineEntriesProjection | null = null,
 ): TimelineEntriesProjection {
-  const reused = previous === null ? null : reuseTimelineEntries(input, previous);
-  if (reused !== null) return { input, entries: reused };
-  const entries = deriveTimelineEntriesFromVisibleTurnItems(input);
+  const dedupeIndex = buildServerTurnItemDedupeIndex(input.visibleTurnItems);
+  const reused = previous === null ? null : reuseTimelineEntries(input, previous, dedupeIndex);
+  if (reused !== null) return { input, entries: reused, dedupeIndex };
+  const entries = deriveTimelineEntriesFromVisibleTurnItems(input, dedupeIndex);
   if (previous === null || !shallow(input.attachmentUrlById, previous.input.attachmentUrlById)) {
-    return { input, entries };
+    return { input, entries, dedupeIndex };
   }
   const previousMessages = new Map(
     previous.entries.flatMap((entry) =>
@@ -1180,6 +1128,7 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   );
   return {
     input,
+    dedupeIndex,
     entries: entries.map((entry) => {
       if (entry.kind !== "message" || entry.projectedItem === undefined) return entry;
       const before = previousMessages.get(entry.id);

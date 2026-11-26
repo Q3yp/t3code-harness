@@ -2,7 +2,6 @@ import type {
   ModelPreset,
   ModelSelection,
   ProviderDriverKind,
-  ServerProvider,
   ServerProviderModel,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentLabel, getProviderOptionDescriptors } from "@t3tools/shared/model";
@@ -61,26 +60,21 @@ function formatModelSelectionOptionsSummary(
 export function describeModelPreset(
   preset: ModelPreset,
   entries: ReadonlyArray<ProviderInstanceEntry>,
-  providers: ReadonlyArray<ServerProvider>,
 ): ModelPresetDisplay {
   const entry = entries.find(
     (candidate) => candidate.instanceId === preset.modelSelection.instanceId,
   );
-  const provider = providers.find(
-    (candidate) => candidate.instanceId === preset.modelSelection.instanceId,
-  );
-  const models = entry?.models ?? provider?.models ?? [];
+  const models = entry?.models ?? [];
   const option = models.find((candidate) => candidate.slug === preset.modelSelection.model);
   const modelLabel = option ? getDisplayModelName(option) : preset.modelSelection.model;
-  const driverKind = entry?.driverKind ?? provider?.driver ?? null;
+  const driverKind = entry?.driverKind ?? null;
   const optionsLabel = formatModelSelectionOptionsSummary(
     driverKind,
     models,
     preset.modelSelection,
   );
   const summaryLabel = optionsLabel ? `${modelLabel} · ${optionsLabel}` : modelLabel;
-  const providerDisplayName =
-    entry?.displayName ?? provider?.displayName ?? String(preset.modelSelection.instanceId);
+  const providerDisplayName = entry?.displayName ?? String(preset.modelSelection.instanceId);
   return {
     preset,
     modelLabel,

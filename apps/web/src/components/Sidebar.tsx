@@ -77,16 +77,14 @@ import {
   PlusIcon,
   SettingsIcon,
 } from "lucide-react";
-import {
-  activeWorkspaceFromSummary,
-  encodeWorkspaceScopeKey,
-  groupEntriesByAgentWorkspace,
-  isPathWithinWorkspace,
-  isWorkspaceScopeKey,
-  parseWorkspaceScopeKey,
-  workspacePathsEqual,
-} from "~/lib/agentWorkspaces";
+import { encodeWorkspaceScopeKey } from "~/lib/agentWorkspaces";
 import { useEnvironmentAgentWorkspaces } from "~/state/agentWorkspaces";
+import {
+  buildSidebarWorkspaceScopeMenu,
+  deriveSidebarChosenScopeProjectKeys,
+  partitionSidebarScopeKeys,
+} from "./sidebar/sidebarWorkspaceScope";
+import { useStartAgentWorkspaceThread } from "../hooks/useStartAgentWorkspaceThread";
 import {
   useEffect,
   useLayoutEffect,
@@ -144,7 +142,6 @@ import {
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
-import { useScratchProject } from "../hooks/useScratchProject";
 import { useMasterAssistant } from "../hooks/useMasterAssistant";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
@@ -197,7 +194,7 @@ import {
 import {
   applySidebarThreadDrop,
   filterSidebarV2VisibleThreads,
-  threadMatchesWorkspaceScopes,
+  matchesSidebarScope,
   type SidebarWorkspaceScope,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
@@ -878,65 +875,14 @@ function useSidebarLookups() {
     projectGroups.map((project) => [project.projectKey, project] as const),
   );
   const pickableGroups = pickableProjectGroups(projectGroups);
-  const {
-    exactByWorkspacePath: exactProjectGroupByWorkspacePath,
-    nestedByWorkspacePath: nestedProjectsByWorkspacePath,
-    standalone: standaloneProjectGroups,
-  } = groupEntriesByAgentWorkspace({
-    entries: pickableGroups,
-    workspaces: primaryEnvironmentId === null ? [] : primaryAgentWorkspaces,
-    getPath: (group) => {
-      if (primaryEnvironmentId === null) return null;
-      return (
-        group.memberProjects.find((member) => member.environmentId === primaryEnvironmentId)
-          ?.workspaceRoot ?? null
-      );
-    },
+  const { workspaceByScopeKey, projectScopeItems } = buildSidebarWorkspaceScopeMenu({
+    primaryEnvironmentId,
+    primaryAgentWorkspaces,
+    pickableGroups,
+    addProjectValue: ADD_PROJECT_SCOPE_ITEM_VALUE,
+    addProjectLabel: gt("Add project"),
+    allProjectsLabel: gt("All projects"),
   });
-  const workspaceByScopeKey = new Map(
-    primaryEnvironmentId === null
-      ? []
-      : primaryAgentWorkspaces.map((workspace) => [
-          encodeWorkspaceScopeKey(primaryEnvironmentId, workspace.path),
-          {
-            environmentId: primaryEnvironmentId,
-            workspace,
-            exactProjectGroup: exactProjectGroupByWorkspacePath.get(workspace.path) ?? null,
-          },
-        ]),
-  );
-  const projectScopeItems: Array<{
-    readonly value: string;
-    readonly label: string;
-    readonly description?: string;
-    readonly nestedUnderWorkspace?: boolean;
-  }> = [
-    { value: ADD_PROJECT_SCOPE_ITEM_VALUE, label: gt("Add project") },
-    { value: "all", label: gt("All projects") },
-  ];
-  if (primaryEnvironmentId !== null) {
-    for (const workspace of primaryAgentWorkspaces) {
-      const workspaceKey = encodeWorkspaceScopeKey(primaryEnvironmentId, workspace.path);
-      projectScopeItems.push({
-        value: workspaceKey,
-        label: workspace.name,
-        description: workspace.description,
-      });
-      for (const project of nestedProjectsByWorkspacePath.get(workspace.path) ?? []) {
-        projectScopeItems.push({
-          value: project.projectKey,
-          label: project.displayName,
-          nestedUnderWorkspace: true,
-        });
-      }
-    }
-  }
-  for (const project of standaloneProjectGroups) {
-    projectScopeItems.push({
-      value: project.projectKey,
-      label: project.displayName,
-    });
-  }
   return {
     projects,
     serverConfigs,
@@ -1096,7 +1042,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
-  const { openScratchProject } = useScratchProject();
   const {
     masterEnvironmentId,
     masterWorkspaceRoot,
@@ -1203,45 +1148,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const archivedProjectKeys = new Set(
     projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
   );
-  const persistedWorkspaceScopeKeys = persistedProjectScopeKeys.filter(isWorkspaceScopeKey);
+  const {
+    workspaceScopeKeys: persistedWorkspaceScopeKeys,
+    projectScopeKeys: persistedRegularProjectScopeKeys,
+    workspaceScopes: chosenWorkspaceScopes,
+  } = partitionSidebarScopeKeys(persistedProjectScopeKeys);
   const resolvedProjectScopeKeys = resolveSidebarProjectScopeKeys({
     groups: projectGroups,
-    keys: persistedProjectScopeKeys.filter((key) => !isWorkspaceScopeKey(key)),
+    keys: persistedRegularProjectScopeKeys,
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   }).filter((key) => !archivedProjectKeys.has(key));
-  const chosenWorkspaceScopes: ReadonlyArray<SidebarWorkspaceScope> =
-    persistedWorkspaceScopeKeys.flatMap((key) => {
-      const parsed = parseWorkspaceScopeKey(key);
-      return parsed ? [parsed] : [];
-    });
   const chosenProjectScopeKeys = [...persistedWorkspaceScopeKeys, ...resolvedProjectScopeKeys];
   const chosenProjectGroups = scopeGroups.filter((project) =>
     resolvedProjectScopeKeys.includes(project.projectKey),
   );
-  const workspaceNestedProjectKeys =
-    chosenWorkspaceScopes.length === 0
-      ? []
-      : projects
-          .filter((project) =>
-            chosenWorkspaceScopes.some(
-              (scope) =>
-                scope.environmentId === project.environmentId &&
-                isPathWithinWorkspace(project.workspaceRoot, scope.normalizedPath),
-            ),
-          )
-          .map((project) => `${project.environmentId}:${project.id}`);
-  const chosenScopeProjectKeys =
-    chosenProjectGroups.length === 0 && workspaceNestedProjectKeys.length === 0
-      ? null
-      : new Set([
-          ...chosenProjectGroups.flatMap((project) =>
-            project.memberProjectRefs.map(
-              (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
-            ),
-          ),
-          ...workspaceNestedProjectKeys,
-        ]);
+  const chosenScopeProjectKeys = deriveSidebarChosenScopeProjectKeys({
+    chosenProjectGroups,
+    chosenWorkspaceScopes,
+    projects,
+  });
   const threads = useQuietThreadShells();
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
@@ -1356,14 +1282,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ) {
         continue;
       }
-      if (
-        (scopedProjectKeys !== null || scopedWorkspaces.length > 0) &&
-        !(
-          (scopedProjectKeys !== null &&
-            scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) ||
-          threadMatchesWorkspaceScopes(session, scopedWorkspaces)
-        )
-      ) {
+      if (!matchesSidebarScope(session, scopedProjectKeys, scopedWorkspaces)) {
         continue;
       }
       count += 1;
@@ -3185,29 +3104,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
     : null;
 
-  const startWorkspaceThread = useStableCallback(
-    async (entry: NonNullable<ReturnType<typeof workspaceByScopeKey.get>>) => {
-      const nextWorkspace = activeWorkspaceFromSummary(entry.workspace);
-      const exactProject = projects.find(
-        (project) =>
-          project.environmentId === entry.environmentId &&
-          workspacePathsEqual(project.workspaceRoot, entry.workspace.path),
-      );
-      if (exactProject) {
-        await handleNewThread(scopeProjectRef(exactProject.environmentId, exactProject.id), {
-          activeWorkspace: nextWorkspace,
-        });
-        return;
-      }
-      const scratchProject = await openScratchProject(entry.environmentId);
-      if (scratchProject) {
-        await handleNewThread(scopeProjectRef(scratchProject.environmentId, scratchProject.id), {
-          activeWorkspace: nextWorkspace,
-          envMode: "local",
-        });
-      }
-    },
-  );
+  const startAgentWorkspaceThread = useStartAgentWorkspaceThread();
 
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     if (
@@ -3219,7 +3116,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const workspaceEntry = scopedWorkspaceEntries[0];
       if (workspaceEntry) {
         if (isMobile) setOpenMobile(false);
-        void startWorkspaceThread(workspaceEntry);
+        void startAgentWorkspaceThread(workspaceEntry.workspace, workspaceEntry.environmentId);
         return;
       }
     }

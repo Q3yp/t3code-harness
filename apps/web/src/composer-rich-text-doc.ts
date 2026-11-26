@@ -802,13 +802,22 @@ interface DocLine {
   inline: InlineJson[];
 }
 
+function isModelPresetMention(source: unknown, path: unknown, chips: ChipResolver): boolean {
+  return (
+    typeof source === "string" &&
+    source.startsWith("@") &&
+    typeof path === "string" &&
+    chips.modelPreset(path)
+  );
+}
+
 /** Null for a `$name` or `model:` reference the resolver does not know: it stays editable text. */
 function atomJsonForSegment(
   segment: Exclude<ReturnType<typeof splitPromptIntoComposerSegments>[number], { type: "text" }>,
   chips: ChipResolver,
 ): AtomJson | null {
   if (segment.type === "mention") {
-    if (segment.source.startsWith("@") && chips.modelPreset(segment.path)) {
+    if (isModelPresetMention(segment.source, segment.path, chips)) {
       return {
         type: "composer-model-preset",
         attrs: { presetName: segment.path, mode: "switch", source: segment.source },
@@ -1838,12 +1847,7 @@ function isStaleChip(node: ProseMirrorNode, chips: ChipResolver): boolean {
   if (node.type.name === "composer-model") return !chips.model(String(instanceId), String(model));
   if (node.type.name === "composer-model-preset") return !chips.modelPreset(String(presetName));
   if (node.type.name === "composer-mention") {
-    return (
-      typeof source === "string" &&
-      source.startsWith("@") &&
-      typeof path === "string" &&
-      chips.modelPreset(path)
-    );
+    return isModelPresetMention(source, path, chips);
   }
   return false;
 }
@@ -1890,11 +1894,7 @@ export function skillChipReplacements(
       segment.type !== "skill" &&
       segment.type !== "model" &&
       segment.type !== "subagent-preset" &&
-      !(
-        segment.type === "mention" &&
-        segment.source.startsWith("@") &&
-        chips.modelPreset(segment.path)
-      )
+      !(segment.type === "mention" && isModelPresetMention(segment.source, segment.path, chips))
     )
       continue;
     const atom = atomJsonForSegment(segment, chips);

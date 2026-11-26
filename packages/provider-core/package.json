@@ -15,6 +15,10 @@
       "types": "./src/server/adapterDriver.ts",
       "import": "./src/server/adapterDriver.ts"
     },
+    "./server/agentWorkspaceCwd": {
+      "types": "./src/server/agentWorkspaceCwd.ts",
+      "import": "./src/server/agentWorkspaceCwd.ts"
+    },
     "./server/attachmentPrompt": {
       "types": "./src/server/attachmentPrompt.ts",
       "import": "./src/server/attachmentPrompt.ts"

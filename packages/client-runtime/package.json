@@ -511,6 +511,10 @@
       "types": "./src/work-log/presentation.ts",
       "default": "./src/work-log/presentation.ts"
     },
+    "./work-log/live-thinking": {
+      "types": "./src/work-log/liveThinking.ts",
+      "default": "./src/work-log/liveThinking.ts"
+    },
     "./work-log/tool-presentation": {
       "types": "./src/work-log/toolPresentation.ts",
       "default": "./src/work-log/toolPresentation.ts"

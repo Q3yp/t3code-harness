@@ -71,8 +71,9 @@ export function CollapsedComposerPromptPreview(props: {
     switch (segment.type) {
       case "text":
         return segment.text;
-      // The editor's model chip is a popover trigger, which cannot nest in the row's button.
+      // The editor's model/preset chips are popover triggers, which cannot nest in the row's button.
       case "model":
+      case "subagent-preset":
         return segment.source;
       case "citation":
         return (

@@ -175,14 +175,73 @@ export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
 }
 
-/** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
-export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());
-  return match ? { prompt: match[1]?.trim() ?? "" } : null;
+export type AtMentionCategory = "all" | "preset" | "model" | "thread" | "environment" | "path";
+
+export interface ParsedAtMentionQuery {
+  readonly category: AtMentionCategory;
+  readonly query: string;
+  readonly prefix: string | null;
 }
 
-/** `/dream [focus]` as the whole message: a side-chat consolidation pass over workspace docs/memory. */
-export function parseDreamCommand(text: string): { prompt: string } | null {
-  const match = /^\/dream(?:\s+([\s\S]*))?$/i.exec(text.trim());
-  return match ? { prompt: match[1]?.trim() ?? "" } : null;
+const AT_CATEGORY_BY_PREFIX: Readonly<Record<string, Exclude<AtMentionCategory, "all">>> = {
+  p: "preset",
+  preset: "preset",
+  presets: "preset",
+  m: "model",
+  model: "model",
+  models: "model",
+  t: "thread",
+  thread: "thread",
+  threads: "thread",
+  e: "environment",
+  env: "environment",
+  machine: "environment",
+  machines: "environment",
+  f: "path",
+  file: "path",
+  files: "path",
+  path: "path",
+};
+
+/**
+ * Splits quick-index prefixes like `@p:opus`, `@m:claude`, `@t:auth`, `@f:ws.ts`, `@e:mac`
+ * without disturbing model search shortcuts like `@gpt:traex`.
+ */
+export function parseAtMentionQuery(rawQuery: string): ParsedAtMentionQuery {
+  const colonIndex = rawQuery.indexOf(":");
+  if (colonIndex > 0) {
+    const candidate = rawQuery.slice(0, colonIndex).toLowerCase();
+    const category = AT_CATEGORY_BY_PREFIX[candidate];
+    if (category !== undefined) {
+      return {
+        category,
+        query: rawQuery.slice(colonIndex + 1),
+        prefix: rawQuery.slice(0, colonIndex + 1),
+      };
+    }
+  }
+  return { category: "all", query: rawQuery, prefix: null };
+}
+
+export type SideChatCommandKind = "btw" | "dream";
+
+export const DEFAULT_DREAM_PROMPT =
+  "Consolidate durable memory and documentation from this session.";
+
+export function sideChatDefaultTitle(kind: SideChatCommandKind): string {
+  return kind === "dream" ? "Dream" : "Side chat";
+}
+
+/** `/side [prompt]`, `/btw [prompt]`, or `/dream [focus]` as the whole message. */
+export function parseSideChatCommand(
+  text: string,
+): { readonly kind: SideChatCommandKind; readonly prompt: string } | null {
+  const match = /^\/(side|btw|dream)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!match) return null;
+  const kind: SideChatCommandKind = match[1]!.toLowerCase() === "dream" ? "dream" : "btw";
+  const rawPrompt = match[2]?.trim() ?? "";
+  return {
+    kind,
+    prompt: kind === "dream" && rawPrompt.length === 0 ? DEFAULT_DREAM_PROMPT : rawPrompt,
+  };
 }

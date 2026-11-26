@@ -1,6 +1,7 @@
 // Client-supplied worktrees count only under managed folders or when Git lists them for the project.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -32,7 +33,10 @@ export class UnknownWorkspaceError extends Schema.TaggedError<UnknownWorkspaceEr
 
 /** Resolve candidate and root consistently before checking containment. */
 export const isWithinRoot = (path: Path.Path, candidate: string, root: string) => {
-  const relative = path.relative(root, candidate);
+  const relative = path.relative(
+    normalizeProjectPathForComparison(root),
+    normalizeProjectPathForComparison(candidate),
+  );
   return (
     relative === "" ||
     (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))

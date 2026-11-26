@@ -3,7 +3,13 @@ import type {
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { linkRequestTargetName } from "@t3tools/client-runtime/link-request";
-import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  buildServerTurnItemDedupeIndex,
+  classifyCompletedDynamicToolItem,
+  serverTurnItemDedupeIndexEqual,
+  turnItemIsWorkspacePreparation,
+  type ServerTurnItemDedupeIndex,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isLiveSubagentTurnItem,
@@ -23,6 +29,7 @@ import {
   commandlessCommandLabel,
   contextCompactionLabel,
   liveThoughtLine,
+  sliceThoughtPreviewSource,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   liveActivityToolStatus,
@@ -82,12 +89,7 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
-import {
-  compactDynamicToolOutput,
-  htmlRenderFromToolItem,
-  sentMessageFromToolItem,
-  mcpAppFromToolItem,
-} from "@t3tools/shared/toolOutput";
+import { compactDynamicToolOutput, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -248,6 +250,7 @@ type ThreadFeedEntryContent =
       readonly thoughtStream?: {
         readonly id: string;
         readonly text: string;
+        readonly active: boolean;
       };
     }
   | {
@@ -645,6 +648,14 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       return "message";
     case "link_request":
       return "globe";
+    case "html_render":
+      return "globe";
+    case "sent_message":
+      return "message";
+    case "workspace_handoff":
+      return "zap";
+    case "preview_recording":
+      return "eye";
   }
 }
 
@@ -747,6 +758,18 @@ function itemSummary(
       return resolve(msg("User message"));
     case "assistant_message":
       return resolve(msg("Assistant message"));
+    case "html_render":
+      return item.htmlRender.title;
+    case "sent_message":
+      return resolve(msg("Assistant message"));
+    case "workspace_handoff":
+      return item.toWorkspace === null
+        ? resolve(msg("Workspace cleared"))
+        : item.fromWorkspace === null
+          ? resolve(msg("Workspace activated"))
+          : resolve(msg("Workspace switched"));
+    case "preview_recording":
+      return resolve(msg("Preview recording"));
   }
 }
 
@@ -809,6 +832,14 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
     case "user_message":
     case "assistant_message":
       return item.text || null;
+    case "html_render":
+      return item.htmlRender.title;
+    case "sent_message":
+      return item.text || null;
+    case "workspace_handoff":
+      return item.toWorkspace?.name ?? null;
+    case "preview_recording":
+      return null;
   }
 }
 
@@ -2325,10 +2356,16 @@ function appendToolGroupRows(
         )
       : undefined;
   const latestThought = latestThoughtActivity?.workEntry.detail;
-  const thought = latestThought ? compactWorkEntryText(liveThoughtLine(latestThought)) : "";
+  const thought = latestThought
+    ? compactWorkEntryText(liveThoughtLine(sliceThoughtPreviewSource(latestThought)))
+    : "";
   const thoughtStream =
     streamLiveThinking && latestThoughtActivity && latestThought
-      ? { id: latestThoughtActivity.workEntry.id, text: latestThought }
+      ? {
+          id: latestThoughtActivity.workEntry.id,
+          text: latestThought,
+          active: latestThoughtActivity.lifecycleStatus === "inProgress",
+        }
       : undefined;
   const summary = live
     ? (expanded || thought) && latestActivity.workEntry.itemType === "reasoning"
@@ -2480,6 +2517,7 @@ interface ThreadFeedBuild {
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
+  readonly dedupeIndex: ServerTurnItemDedupeIndex;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
   readonly restarts: ReadonlyArray<{ readonly row: number; readonly feedLength: number }>;
@@ -2581,6 +2619,7 @@ export function buildThreadFeed(
       delegatedChildrenByRun.set(item.runId, children);
     }
   }
+  const dedupeIndex = buildServerTurnItemDedupeIndex(visibleTurnItems);
 
   const cache = options?.cache;
   const previous = cache?.feedBuild ?? null;
@@ -2592,7 +2631,8 @@ export function buildThreadFeed(
     previous.attempts === options?.attempts &&
     previous.nodes === options?.nodes &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
-    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
+    setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun) &&
+    serverTurnItemDedupeIndexEqual(previous.dedupeIndex, dedupeIndex)
   ) {
     const firstChanged = firstChangedIndex(previous.rows, visibleTurnItems);
     restartIndex = previous.restarts.length - 1;
@@ -2624,7 +2664,12 @@ export function buildThreadFeed(
     const row = visibleTurnItems[index]!;
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
-    if (item.type === "todo_list" || item.type === "checkpoint") continue;
+    if (
+      item.type === "todo_list" ||
+      item.type === "checkpoint" ||
+      item.type === "preview_recording"
+    )
+      continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
@@ -2645,6 +2690,11 @@ export function buildThreadFeed(
     ) {
       continue;
     }
+    const dynamicToolClassification =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? classifyCompletedDynamicToolItem(item, dedupeIndex)
+        : null;
+    if (dynamicToolClassification?.kind === "suppressed") continue;
     const attemptId = resolveAttemptId(item);
     const cached = projectedEntriesCache.get(row);
     if (cached?.attemptId === attemptId && cached.locale === locale) {
@@ -2655,34 +2705,52 @@ export function buildThreadFeed(
       continue;
     }
     const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
-    const render =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? htmlRenderFromToolItem(item)
-        : undefined;
-    if (render) {
+    if (item.type === "html_render") {
       const entry: RawThreadFeedEntry = {
         type: "html-render",
         id: `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
         createdAt,
         runId: item.runId,
-        render,
+        render: item.htmlRender,
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
     }
-    const sentMessage =
-      item.type === "dynamic_tool" && item.status === "completed"
-        ? sentMessageFromToolItem(item)
-        : undefined;
-    if (sentMessage !== undefined) {
+    if (item.type === "sent_message") {
       const entry: RawThreadFeedEntry = {
         type: "sent-message",
         id: `sent-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
         createdAt,
         runId: item.runId,
-        text: sentMessage,
+        text: item.text,
+      };
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      entries.push(entry);
+      entryRows.push(index);
+      continue;
+    }
+    if (dynamicToolClassification?.kind === "html-render") {
+      const entry: RawThreadFeedEntry = {
+        type: "html-render",
+        id: `html-render:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        createdAt,
+        runId: item.runId,
+        render: dynamicToolClassification.htmlRender,
+      };
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      entries.push(entry);
+      entryRows.push(index);
+      continue;
+    }
+    if (dynamicToolClassification?.kind === "sent-message") {
+      const entry: RawThreadFeedEntry = {
+        type: "sent-message",
+        id: `sent-message:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        createdAt,
+        runId: item.runId,
+        text: dynamicToolClassification.text,
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);
@@ -2812,6 +2880,7 @@ export function buildThreadFeed(
             nodes: options?.nodes,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
+            dedupeIndex,
             feed,
             restarts,
           };

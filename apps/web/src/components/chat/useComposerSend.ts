@@ -2,11 +2,7 @@ import { msg } from "gt-react";
 import { resolveComposerPromptModelPresets } from "@t3tools/client-runtime/composer-model-presets";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import {
-  isClearComposerCommand,
-  parseDreamCommand,
-  parseSideChatCommand,
-} from "@t3tools/shared/composerTrigger";
+import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -112,6 +108,11 @@ import {
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
+import {
+  resolveComposerPresetForSend,
+  resolvePresetSwitchTurnConfig,
+  validateSubagentPresetSend,
+} from "./composerPresetSend";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage, SideChatStartOptions } from "./useSideChat";
 import { type ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -147,7 +148,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget } from "../../composerDraftStore";
-import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
+import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -474,19 +475,7 @@ export function useComposerSend(input: ComposerSendInput) {
     // `/side`, `/btw`, and `/dream` beat an open question and a plan follow-up, which would send the text to main.
     const sideChatCommand =
       sendCtx && !directAnnotation && !queuedRunEdit.isEditing
-        ? (() => {
-            const btw = parseSideChatCommand(promptAtSend);
-            if (btw !== null) return { kind: "btw" as const, prompt: btw.prompt };
-            const dream = parseDreamCommand(promptAtSend);
-            if (dream !== null) {
-              return {
-                kind: "dream" as const,
-                prompt:
-                  dream.prompt || "Consolidate durable memory and documentation from this session.",
-              };
-            }
-            return null;
-          })()
+        ? parseSideChatCommand(promptAtSend)
         : null;
     const answeringQuestion =
       Boolean(activePendingUserInput) && sendCtx?.answeringPendingUserInput !== false;
@@ -860,10 +849,7 @@ export function useComposerSend(input: ComposerSendInput) {
       [];
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side`, `/dream`, or `^preset` would send it to main.
-      if (
-        !directAnnotation &&
-        (parseSideChatCommand(promptAtSend) || parseDreamCommand(promptAtSend))
-      ) {
+      if (!directAnnotation && parseSideChatCommand(promptAtSend) !== null) {
         toastManager.add(
           stackedThreadToast({
             type: "warning",
@@ -915,32 +901,22 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
 
-    // Match leading ^preset against the raw user prompt before reply/annotation prefixes are prepended.
-    const leadingSubagentPreset =
-      multipleModelSelections === null
-        ? resolveComposerPromptModelPresets(promptAtSend, environmentModelPresets)
-        : { kind: "none" as const };
-    const resolvedPreset =
-      leadingSubagentPreset.kind === "subagent"
-        ? leadingSubagentPreset
-        : multipleModelSelections === null
-          ? resolveComposerPromptModelPresets(promptForSend, environmentModelPresets)
-          : { kind: "none" as const };
+    const clearDraftPromptAndCursor = () => {
+      clearComposerDraftContent(composerDraftTarget);
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      }
+    };
+    const resolvedPreset = resolveComposerPresetForSend({
+      promptAtSend,
+      promptForSend,
+      multipleModelSelections,
+      presets: environmentModelPresets,
+    });
 
     if (resolvedPreset.kind === "subagent") {
-      if (!isServerThread || activeMessageCount === 0) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: m(msg("Start this thread first")),
-            description: m(
-              msg("Send a message in this thread before starting a subagent with ^preset."),
-            ),
-          }),
-        );
-        return;
-      }
-      if (
+      const hasNonTextContent =
         composerImages.length > 0 ||
         composerFiles.length > 0 ||
         composerTerminalContexts.length > 0 ||
@@ -949,46 +925,17 @@ export function useComposerSend(input: ComposerSendInput) {
         composerThreadContexts.length > 0 ||
         composerEnvironmentContexts.length > 0 ||
         replyTo !== null ||
-        directAnnotation !== undefined
-      ) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: m(msg("Subagent messages support text only")),
-            description: m(
-              msg(
-                "Remove attachments, replies, or attached context before starting a subagent with ^preset.",
-              ),
-            ),
-          }),
-        );
-        return;
-      }
-      if (resolvedPreset.taskText.length === 0) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: m(msg("Add a message for the subagent")),
-            description: m(msg("Write instructions after ^preset to send to the subagent.")),
-          }),
-        );
-        return;
-      }
-      const presetProviderEntry = providerInstanceEntries.find(
-        (entry) => entry.instanceId === resolvedPreset.preset.modelSelection.instanceId,
-      );
-      if (!presetProviderEntry || !isProviderInstancePickerReady(presetProviderEntry)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: m(msg("Model preset unavailable")),
-            description: m(
-              msg("The provider for preset {name} is currently unavailable.", {
-                name: resolvedPreset.preset.name,
-              }),
-            ),
-          }),
-        );
+        directAnnotation !== undefined;
+      const warning = validateSubagentPresetSend({
+        isServerThread,
+        activeMessageCount,
+        hasNonTextContent,
+        taskText: resolvedPreset.taskText,
+        preset: resolvedPreset.preset,
+        providerInstanceEntries,
+      });
+      if (warning !== null) {
+        toastManager.add(stackedThreadToast({ type: "warning", ...warning }));
         return;
       }
       sendInFlightRef.current = true;
@@ -1014,11 +961,7 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       setThreadError(activeThread.id, null);
-      clearComposerDraftContent(composerDraftTarget);
-      if (currentRouteThreadKeyRef.current === routeThreadKey) {
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
-      }
+      clearDraftPromptAndCursor();
       return;
     }
 
@@ -1031,30 +974,24 @@ export function useComposerSend(input: ComposerSendInput) {
     let switchedPresetName: string | null = null;
 
     if (resolvedPreset.kind === "model-switch") {
-      const presetProviderEntry = providerInstanceEntries.find(
-        (entry) => entry.instanceId === resolvedPreset.preset.modelSelection.instanceId,
-      );
-      if (!presetProviderEntry || !isProviderInstancePickerReady(presetProviderEntry)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "warning",
-            title: m(msg("Model preset unavailable")),
-            description: m(
-              msg("The provider for preset {name} is currently unavailable.", {
-                name: resolvedPreset.preset.name,
-              }),
-            ),
-          }),
-        );
+      const switchConfig = resolvePresetSwitchTurnConfig({
+        preset: resolvedPreset.preset,
+        cleanedPrompt: resolvedPreset.cleanedPrompt,
+        providerInstanceEntries,
+      });
+      if (!switchConfig.ok) {
+        toastManager.add(stackedThreadToast({ type: "warning", ...switchConfig.warning }));
         return;
       }
-      effectivePromptForSend = resolvedPreset.cleanedPrompt;
-      effectiveModelSelection = resolvedPreset.preset.modelSelection;
-      effectiveProvider = presetProviderEntry.driverKind;
-      effectiveModel = resolvedPreset.preset.modelSelection.model;
-      effectiveProviderModels = presetProviderEntry.models;
-      effectivePromptEffort = null;
-      switchedPresetName = resolvedPreset.preset.name;
+      ({
+        effectivePromptForSend,
+        effectiveModelSelection,
+        effectiveProvider,
+        effectiveModel,
+        effectiveProviderModels,
+        effectivePromptEffort,
+        switchedPresetName,
+      } = switchConfig.config);
     }
 
     const {
@@ -1092,26 +1029,19 @@ export function useComposerSend(input: ComposerSendInput) {
           setThreadError(activeThread.id, message);
           return;
         }
-        setComposerDraftModelSelection(composerDraftTarget, effectiveModelSelection, {
-          explicit: true,
-          replaceOptions: true,
-        });
+      }
+      setComposerDraftModelSelection(composerDraftTarget, effectiveModelSelection, {
+        explicit: true,
+        replaceOptions: true,
+      });
+      if (isServerThread) {
         releaseComposerDraftModelSelection(
           scopeThreadRef(environmentId, activeThread.id),
           effectiveModelSelection,
         );
-      } else {
-        setComposerDraftModelSelection(composerDraftTarget, effectiveModelSelection, {
-          explicit: true,
-          replaceOptions: true,
-        });
       }
       setThreadError(activeThread.id, null);
-      clearComposerDraftContent(composerDraftTarget);
-      if (currentRouteThreadKeyRef.current === routeThreadKey) {
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
-      }
+      clearDraftPromptAndCursor();
       toastManager.add({
         type: "success",
         title: m(msg("Switched model to {name}", { name: switchedPresetName })),
@@ -1952,13 +1882,15 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       // A restored draft clones its images, so the sent copies are no longer used.
       optimisticBlobPreviews.release(optimisticMessage);
+      // When a `@preset` switch reverts on failure, restore the original draft so retrying keeps the preset token.
+      const retryDraftText = switchedPresetName !== null ? draftPrompt : sendSnapshot.draftText;
       if (
         composerDraftHasUserContent(
           useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
         )
       ) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
-        const failedText = sendSnapshot.draftText;
+        const failedText = retryDraftText;
         const hasText = failedText.trim().length > 0;
         // An image-only message has nothing to copy, but its failure still needs a notice.
         toastManager.add(
@@ -1992,18 +1924,18 @@ export function useComposerSend(input: ComposerSendInput) {
           }),
         );
       } else {
-        const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        const retryComposerImages = restoreComposerDraft(composerDraftTarget, {
+          ...sendSnapshot,
+          draftText: retryDraftText,
+        });
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
-          promptRef.current = sendSnapshot.draftText;
+          promptRef.current = retryDraftText;
           composerImagesRef.current = retryComposerImages;
           composerFilesRef.current = composerFilesSnapshot;
           composerTerminalContextsRef.current = composerTerminalContextsSnapshot;
           composerRef.current?.resetCursorState({
-            cursor: collapseExpandedComposerCursor(
-              sendSnapshot.draftText,
-              sendSnapshot.draftText.length,
-            ),
-            prompt: sendSnapshot.draftText,
+            cursor: collapseExpandedComposerCursor(retryDraftText, retryDraftText.length),
+            prompt: retryDraftText,
             detectTrigger: true,
           });
         }

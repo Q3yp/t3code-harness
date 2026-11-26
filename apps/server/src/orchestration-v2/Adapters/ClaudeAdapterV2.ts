@@ -141,6 +141,7 @@ import {
   isDelegatedAppThread,
 } from "@t3tools/contracts";
 
+import { resolveAgentWorkspaceResumedCwd } from "@t3tools/provider-core/server/agentWorkspaceCwd";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure note filter.
 import * as NodeCrypto from "node:crypto";
@@ -2544,6 +2545,7 @@ export function makeClaudeQueryOptions(input: {
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly agentFeedback?: AgentFeedbackMode;
   readonly agentWorkspaces?: ProviderAdapter.ProviderAdapterV2AgentWorkspaces;
+  readonly masterAssistant?: ProviderAdapter.ProviderAdapterV2MasterAssistant;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
@@ -2712,6 +2714,9 @@ export function makeClaudeQueryOptions(input: {
             ...(input.agentWorkspaces === undefined
               ? {}
               : { agentWorkspaces: input.agentWorkspaces }),
+            ...(input.masterAssistant === undefined
+              ? {}
+              : { masterAssistant: input.masterAssistant }),
           },
         }) +
           (input.mcpServers === undefined
@@ -2851,6 +2856,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__t3_environment_read",
   "mcp__t3-code__t3_environment_links",
   "mcp__t3-code__t3_theme_read",
+  "mcp__t3-code__workspace_list",
   "mcp__t3-code__html_preview",
   "mcp__t3-code__html_render",
   "mcp__t3-code__send_to_user",
@@ -6399,16 +6405,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
         const requestedSessionCwd = input.runtimePolicy.cwd;
-        const resumedSessionCwd =
-          input.resumeFromSession?.cwd != null &&
-          input.resumeFromSession.cwd !== requestedSessionCwd &&
-          (input.runtimePolicy.agentWorkspaces?.activeWorkspace != null ||
-            (input.runtimePolicy.agentWorkspaces?.workspaces.some(
-              (workspace) => workspace.path === input.resumeFromSession?.cwd,
-            ) ??
-              false))
-            ? input.resumeFromSession.cwd
-            : requestedSessionCwd;
+        const resumedSessionCwd = resolveAgentWorkspaceResumedCwd({
+          requestedCwd: requestedSessionCwd,
+          resumedCwd: input.resumeFromSession?.cwd,
+          agentWorkspaces: input.runtimePolicy.agentWorkspaces,
+        });
         const session = providerSession({
           providerSessionId: input.providerSessionId,
           providerInstanceId: adapterOptions.instanceId,
@@ -14120,17 +14121,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const queryCwd =
-            shouldResume &&
-            resumedSessionCwd !== null &&
-            resumedSessionCwd !== turnInput.runtimePolicy.cwd &&
-            (turnInput.runtimePolicy.agentWorkspaces?.activeWorkspace != null ||
-              (turnInput.runtimePolicy.agentWorkspaces?.workspaces.some(
-                (workspace) => workspace.path === resumedSessionCwd,
-              ) ??
-                false))
-              ? resumedSessionCwd
-              : turnInput.runtimePolicy.cwd;
+          const queryCwd = resolveAgentWorkspaceResumedCwd({
+            requestedCwd: turnInput.runtimePolicy.cwd,
+            resumedCwd: resumedSessionCwd,
+            agentWorkspaces: turnInput.runtimePolicy.agentWorkspaces,
+            allowResume: shouldResume,
+          });
           const extraDirectories =
             queryCwd !== turnInput.runtimePolicy.cwd && turnInput.runtimePolicy.cwd !== null
               ? [turnInput.runtimePolicy.cwd]
@@ -14151,6 +14147,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(turnInput.runtimePolicy.agentWorkspaces === undefined
               ? {}
               : { agentWorkspaces: turnInput.runtimePolicy.agentWorkspaces }),
+            ...(turnInput.runtimePolicy.masterAssistant === undefined
+              ? {}
+              : { masterAssistant: turnInput.runtimePolicy.masterAssistant }),
             attachmentsDir,
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.

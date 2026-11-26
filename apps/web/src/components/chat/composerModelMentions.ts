@@ -1,6 +1,6 @@
 import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { rankComposerModelPresets } from "@t3tools/client-runtime/composer-model-presets";
-import type { ModelPreset, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type { ModelPreset, ProviderInstanceId } from "@t3tools/contracts";
 
 import { describeModelPreset } from "../../modelPresets";
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
@@ -54,14 +54,13 @@ export function matchComposerModelItems(input: {
 export function matchComposerModelPresetItems(input: {
   readonly presets: ReadonlyArray<ModelPreset>;
   readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
-  readonly providers: ReadonlyArray<ServerProvider>;
   readonly query: string;
   readonly mode: "switch" | "subagent";
   readonly limit?: number;
 }): ComposerModelPresetItem[] {
   if (input.presets.length === 0) return [];
   const described = input.presets.map((preset) =>
-    describeModelPreset(preset, input.instanceEntries, input.providers),
+    describeModelPreset(preset, input.instanceEntries),
   );
   return rankComposerModelPresets(
     described,

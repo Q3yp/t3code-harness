@@ -1835,7 +1835,12 @@ function ComposerPromptEditorTiptapInner(
       editor.view.updateState(
         EditorState.create({
           doc: editor.schema.nodeFromJSON(
-            buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
+            buildDocJson(value, skillLabelFor, {
+              styling: richText,
+              literalText,
+              isKnownModel,
+              isKnownModelPreset,
+            }),
           ),
           plugins: editor.state.plugins,
         }),

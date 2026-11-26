@@ -1,12 +1,19 @@
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type {
+  AgentWorkspaceSummary,
+  EnvironmentId,
+  EnvironmentMachineKind,
+} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
+import { LayersIcon } from "lucide-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import { flattenEntriesByAgentWorkspace } from "../lib/agentWorkspaces";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import type { Project } from "../types";
 import {
   buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
+  type CommandPaletteActionItem,
   type CommandPaletteItemPin,
   type CommandPaletteProject,
   ITEM_ICON_CLASS,
@@ -137,4 +144,47 @@ function ProjectLocationDescription(props: {
       <span className="min-w-0 flex-1 truncate">{props.workspaceRoot}</span>
     </span>
   );
+}
+
+/** Groups project action items beneath their containing Agent Workspaces. */
+export function groupProjectItemsByAgentWorkspace(input: {
+  readonly projects: ReadonlyArray<CommandPaletteProject>;
+  readonly baseItems: ReadonlyArray<CommandPaletteActionItem>;
+  readonly workspaces: ReadonlyArray<AgentWorkspaceSummary>;
+  readonly workspaceEnvironmentId: EnvironmentId | null;
+  readonly valuePrefix: string;
+  readonly pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
+  readonly runWorkspace: (workspace: AgentWorkspaceSummary) => Promise<void>;
+}): CommandPaletteActionItem[] {
+  if (input.workspaces.length === 0) return [...input.baseItems];
+  const itemByProjectKey = new Map(
+    input.projects.map(
+      (project, index) =>
+        [`${project.environmentId}:${project.id}`, input.baseItems[index]!] as const,
+    ),
+  );
+  return flattenEntriesByAgentWorkspace({
+    entries: input.projects,
+    workspaces: input.workspaces,
+    getPath: (project) =>
+      project.environmentId === input.workspaceEnvironmentId ? project.workspaceRoot : null,
+    mapWorkspace: (workspace, exactProject): CommandPaletteActionItem => {
+      const pin = exactProject && input.pin ? input.pin(exactProject) : null;
+      return {
+        kind: "action",
+        value: `${input.valuePrefix}:workspace:${workspace.path}`,
+        searchTerms: [workspace.name, workspace.description, workspace.path, "workspace"],
+        title: workspace.name,
+        description: workspace.description || workspace.path,
+        icon: <LayersIcon className="size-4 text-primary" />,
+        ...(pin ? { pin } : {}),
+        run: () => input.runWorkspace(workspace),
+      };
+    },
+    mapEntry: (project, nestedUnderWorkspace): CommandPaletteActionItem | null => {
+      const item = itemByProjectKey.get(`${project.environmentId}:${project.id}`);
+      if (!item) return null;
+      return nestedUnderWorkspace ? { ...item, nested: true } : item;
+    },
+  }).items;
 }

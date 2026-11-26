@@ -14,7 +14,8 @@ import { useRef, useState } from "react";
 
 import {
   activeWorkspaceFromSummary,
-  groupEntriesByAgentWorkspace,
+  findExactAgentWorkspaceProject,
+  flattenEntriesByAgentWorkspace,
   workspacePathsEqual,
 } from "~/lib/agentWorkspaces";
 import { useEnvironmentAgentWorkspaces } from "~/state/agentWorkspaces";
@@ -24,17 +25,11 @@ import { shortcutLabelForCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
-import { useClientSettings } from "~/hooks/useSettings";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
-import { seedDraftModelSelection } from "~/lib/seedDraftModelSelection";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
-import {
-  deriveLogicalProjectKeyFromSettings,
-  pickableProjectGroups,
-  selectProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
@@ -88,10 +83,6 @@ export function DraftHeroHeadline({
   const projects = useProjects();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const setLogicalProjectDraftThreadId = useComposerDraftStore(
-    (store) => store.setLogicalProjectDraftThreadId,
-  );
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const draftActiveWorkspace = useComposerDraftStore((store) =>
     draftId ? (store.getDraftSession(draftId)?.activeWorkspace ?? null) : null,
@@ -168,44 +159,34 @@ export function DraftHeroHeadline({
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
   const isPlainScratchDraft = isScratchDraft && draftActiveWorkspace === null;
 
-  const { nestedByWorkspacePath: nestedEntriesByWorkspacePath, standalone: standaloneMenuEntries } =
-    groupEntriesByAgentWorkspace({
-      entries: menuEntries,
-      workspaces: agentWorkspaces,
-      getPath: (entry) =>
-        entry.targetProject.environmentId === workspaceEnvironmentId
-          ? entry.targetProject.workspaceRoot
-          : null,
-    });
-  const hierarchicalPickerItems: Array<PickerItem> = [];
-  for (const workspace of agentWorkspaces) {
-    hierarchicalPickerItems.push({
+  const { items: groupedPickerItems } = flattenEntriesByAgentWorkspace({
+    entries: menuEntries,
+    workspaces: agentWorkspaces,
+    getPath: (entry) =>
+      entry.targetProject.environmentId === workspaceEnvironmentId
+        ? entry.targetProject.workspaceRoot
+        : null,
+    mapWorkspace: (workspace): PickerItem => ({
       value: `${WORKSPACE_ITEM_PREFIX}${workspace.path}`,
       label: workspace.name,
       kind: "workspace",
       description: workspace.description,
-    });
-    for (const entry of nestedEntriesByWorkspacePath.get(workspace.path) ?? []) {
-      hierarchicalPickerItems.push({
-        value: entry.group.projectKey,
-        label: entry.group.displayName,
-        kind: "project",
-        nestedUnderWorkspace: true,
-      });
-    }
-  }
-  for (const entry of standaloneMenuEntries) {
-    hierarchicalPickerItems.push({
+    }),
+    mapEntry: (entry, nestedUnderWorkspace): PickerItem => ({
       value: entry.group.projectKey,
       label: entry.group.displayName,
       kind: "project",
-    });
-  }
-  hierarchicalPickerItems.push({
-    value: ADD_PROJECT_VALUE,
-    label: gt("Add project"),
-    kind: "add-project",
+      ...(nestedUnderWorkspace ? { nestedUnderWorkspace: true } : {}),
+    }),
   });
+  const hierarchicalPickerItems: Array<PickerItem> = [
+    ...groupedPickerItems,
+    {
+      value: ADD_PROJECT_VALUE,
+      label: gt("Add project"),
+      kind: "add-project",
+    },
+  ];
 
   // Pinning from a row keeps rows in place while the picker is open.
   const pickerItems: readonly PickerItem[] = useOrderWhileOpen(
@@ -259,14 +240,12 @@ export function DraftHeroHeadline({
       return;
     }
     pendingScratchRef.current = null;
-    if (!moveDraftToProject(draftId, project)) {
+    if (!moveDraftToProject(draftId, project, { activeWorkspace: null })) {
       setDraftThreadContext(draftId, { activeWorkspace: null });
       void openProjectDraft(scopeProjectRef(project.environmentId, project.id), {
         activeWorkspace: null,
       });
-      return;
     }
-    setDraftThreadContext(draftId, { activeWorkspace: null });
   };
   const selectAgentWorkspace = async (workspace: AgentWorkspaceSummary) => {
     if (!draftId) {
@@ -274,18 +253,17 @@ export function DraftHeroHeadline({
     }
     pendingScratchRef.current = null;
     const nextWorkspace = activeWorkspaceFromSummary(workspace);
-    const exactProject = projects.find(
-      (project) =>
-        project.environmentId === workspaceEnvironmentId &&
-        workspacePathsEqual(project.workspaceRoot, workspace.path),
+    const exactProject = findExactAgentWorkspaceProject(
+      projects,
+      workspaceEnvironmentId,
+      workspace.path,
     );
     if (exactProject) {
-      const logicalKey = deriveLogicalProjectKeyFromSettings(exactProject, projectGroupingSettings);
-      const projectRef = scopeProjectRef(exactProject.environmentId, exactProject.id);
-      setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId, {
-        activeWorkspace: nextWorkspace,
-      });
-      seedDraftModelSelection(draftId, projectRef);
+      if (!moveDraftToProject(draftId, exactProject, { activeWorkspace: nextWorkspace })) {
+        void openProjectDraft(scopeProjectRef(exactProject.environmentId, exactProject.id), {
+          activeWorkspace: nextWorkspace,
+        });
+      }
       return;
     }
     if (isScratchDraft && activeProject) {
@@ -303,16 +281,17 @@ export function DraftHeroHeadline({
       }
       pendingScratchRef.current = null;
       if (scratchProject) {
-        const logicalKey = deriveLogicalProjectKeyFromSettings(
-          scratchProject,
-          projectGroupingSettings,
-        );
-        const projectRef = scopeProjectRef(scratchProject.environmentId, scratchProject.id);
-        setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId, {
-          activeWorkspace: nextWorkspace,
-          envMode: "local",
-        });
-        seedDraftModelSelection(draftId, projectRef);
+        if (
+          !moveDraftToProject(draftId, scratchProject, {
+            activeWorkspace: nextWorkspace,
+            envMode: "local",
+          })
+        ) {
+          void openProjectDraft(scopeProjectRef(scratchProject.environmentId, scratchProject.id), {
+            activeWorkspace: nextWorkspace,
+            envMode: "local",
+          });
+        }
         return;
       }
     }

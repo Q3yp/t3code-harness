@@ -54,6 +54,7 @@ import {
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -478,6 +479,9 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const masterAssistant = yield* Effect.serviceOption(
+        MasterAssistantService.MasterAssistantService,
+      );
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -639,10 +643,21 @@ export const layerWithOptions = (
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
                 }
-                const subagent = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-                  Effect.orElseSucceed(() => false),
+                const threadMeta = yield* projectionStore.getThread(threadId).pipe(
+                  Effect.flatMap((thread) =>
+                    (Option.isSome(masterAssistant)
+                      ? masterAssistant.value.isMasterProject(thread.projectId)
+                      : Effect.succeed(false)
+                    ).pipe(
+                      Effect.map((isMaster) => ({
+                        subagent: thread.lineage.relationshipToParent === "subagent",
+                        isMaster,
+                      })),
+                    ),
+                  ),
+                  Effect.orElseSucceed(() => ({ subagent: false, isMaster: false })),
                 );
+                const { subagent, isMaster } = threadMeta;
                 const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -668,7 +683,8 @@ export const layerWithOptions = (
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
                     // A credential issued while the lineage read failed is replaced once it works.
-                    (resolved.thread.subagent === true) === subagent
+                    (resolved.thread.subagent === true) === subagent &&
+                    (resolved.thread.isMaster === true) === isMaster
                   ) {
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
@@ -681,6 +697,7 @@ export const layerWithOptions = (
                   browserToolsAvailable,
                   capabilities,
                   subagent,
+                  isMaster,
                 });
                 yield* mcpSessions.set({
                   ...credential.config,

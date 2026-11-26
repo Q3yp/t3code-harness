@@ -139,6 +139,10 @@ export function buildComposerSlashCommandItems(
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],
       ["btw", resolve(msg("Same as /side"))],
+      [
+        "dream",
+        resolve(msg("Consolidate session learnings into workspace memory docs in a side pass")),
+      ],
     ] as const) {
       if (!command.includes(query)) continue;
       items.push({

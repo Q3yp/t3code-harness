@@ -47,6 +47,7 @@ import {
   htmlRenderFromToolItem,
   mcpToolResultOutput,
 } from "@t3tools/shared/toolOutput";
+import { resolveAgentWorkspaceResumedCwd } from "@t3tools/provider-core/server/agentWorkspaceCwd";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -3040,17 +3041,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }),
           ).pipe(Effect.asVoid);
         const requestedSessionCwd = input.runtimePolicy.cwd ?? process.cwd();
-        const sessionCwd =
-          input.initialNativeThreadId !== undefined &&
-          input.resumeFromSession?.cwd != null &&
-          input.resumeFromSession.cwd !== requestedSessionCwd &&
-          (input.runtimePolicy.agentWorkspaces?.activeWorkspace != null ||
-            (input.runtimePolicy.agentWorkspaces?.workspaces.some(
-              (workspace) => workspace.path === input.resumeFromSession?.cwd,
-            ) ??
-              false))
-            ? input.resumeFromSession.cwd
-            : requestedSessionCwd;
+        const sessionCwd = resolveAgentWorkspaceResumedCwd({
+          requestedCwd: requestedSessionCwd,
+          resumedCwd: input.resumeFromSession?.cwd,
+          agentWorkspaces: input.runtimePolicy.agentWorkspaces,
+          allowResume: input.initialNativeThreadId !== undefined,
+        });
         // A tool-call notification that was dropped may have named a path, so the calls it
         // could describe are recorded before the next message is read.
         const noteUndecodableNotification = Effect.fn("AcpAdapterV2.noteUndecodableNotification")(

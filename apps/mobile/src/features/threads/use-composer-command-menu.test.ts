@@ -105,6 +105,27 @@ describe("mobile slash commands", () => {
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
   });
+
+  it("offers /side, /btw, and /dream at the message start when side chats are enabled", () => {
+    const ids = buildComposerSlashCommandItems({
+      query: "",
+      atMessageStart: true,
+      hasThread: true,
+      offersSideChat: true,
+      selectedProviderStatus: null,
+    }).map((item) => item.id);
+    expect(ids).toEqual(["cmd:model", "cmd:side", "cmd:btw", "cmd:dream"]);
+
+    expect(
+      buildComposerSlashCommandItems({
+        query: "dre",
+        atMessageStart: true,
+        hasThread: true,
+        offersSideChat: true,
+        selectedProviderStatus: null,
+      }).map((item) => item.id),
+    ).toEqual(["cmd:dream"]);
+  });
 });
 
 describe("mobile model mentions", () => {

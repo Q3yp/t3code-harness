@@ -26,8 +26,12 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
-import * as AgentWorkspaceService from "../../../workspace/AgentWorkspaceService.ts";
-import * as MasterAssistantService from "../../../workspace/MasterAssistantService.ts";
+import {
+  assertNotMasterProject,
+  isMasterProjectId,
+  resolveLaunchWorkspace,
+  resolveWorkspaceFallbackProjectId,
+} from "./forkWorkspaceLaunch.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -272,36 +276,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message:
               "scratch:true picks its own project and folder; omit projectId and workspaceStrategy.",
           });
-        const resolvedActiveWorkspace =
-          input.workspace === undefined
-            ? undefined
-            : yield* Effect.serviceOption(AgentWorkspaceService.AgentWorkspaceService).pipe(
-                Effect.flatMap(
-                  Option.match({
-                    onNone: () =>
-                      Effect.fail(
-                        new OrchestratorMcpFailure({
-                          code: "invalid_request",
-                          message: "Agent Workspaces are not enabled in this environment.",
-                        }),
-                      ),
-                    onSome: (workspaces) =>
-                      workspaces.readLive(input.workspace!).pipe(
-                        Effect.map((live) => ({
-                          name: live.workspace.name,
-                          path: live.workspace.path,
-                        })),
-                        Effect.mapError(
-                          (error) =>
-                            new OrchestratorMcpFailure({
-                              code: "invalid_request",
-                              message: error.message,
-                            }),
-                        ),
-                      ),
-                  }),
-                ),
-              );
+        const resolvedActiveWorkspace = yield* resolveLaunchWorkspace(input.workspace);
         const projectId =
           input.scratch === true
             ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
@@ -315,40 +290,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 ),
               )).projectId
             : input.projectId === undefined && resolvedActiveWorkspace !== undefined
-              ? yield* Project.ProjectService.pipe(
-                  Effect.flatMap((projects) =>
-                    projects.getByWorkspaceRoot(resolvedActiveWorkspace.path),
-                  ),
-                  Effect.mapError(unavailable),
-                  Effect.flatMap(
-                    Option.match({
-                      onSome: (matched) => Effect.succeed(matched.id),
-                      onNone: () =>
-                        ManagedProjectFolders.ManagedProjectFolders.pipe(
-                          Effect.flatMap((folders) => folders.ensureScratchProject),
-                          Effect.map((ensured) => ensured.projectId),
-                          Effect.mapError(
-                            (error) =>
-                              new OrchestratorMcpFailure({
-                                code: "orchestration_error",
-                                message: error.message,
-                              }),
-                          ),
-                        ),
-                    }),
-                  ),
-                )
+              ? yield* resolveWorkspaceFallbackProjectId(resolvedActiveWorkspace, unavailable)
               : yield* resolveProjectId(context, input.projectId);
-        const masterAssistant = Option.getOrUndefined(
-          yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
+        yield* assertNotMasterProject(
+          projectId,
+          "Master is a singleton assistant thread and cannot host additional threads. Pass a target projectId (from t3_project_list or t3_project_create), an Agent Workspace name via workspace, or scratch: true.",
         );
-        if (masterAssistant !== undefined && (yield* masterAssistant.isMasterProject(projectId))) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message:
-              "Master is a singleton assistant thread and cannot host additional threads. Pass a target projectId (from t3_project_list or t3_project_create), an Agent Workspace name via workspace, or scratch: true.",
-          });
-        }
         // A retry of an accepted launch replays it: it keeps the model it started
         // with and skips the checks only a new launch needs, which the project
         // may no longer pass, such as a base branch deleted since.
@@ -537,9 +484,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           });
         }
         const launchedByMaster =
-          caller !== undefined &&
-          masterAssistant !== undefined &&
-          (yield* masterAssistant.isMasterProject(caller.projectId));
+          caller !== undefined && (yield* isMasterProjectId(caller.projectId));
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,
           threadId,
@@ -709,18 +654,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           message:
             '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
         });
-      const masterAssistant = Option.getOrUndefined(
-        yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
+      yield* assertNotMasterProject(
+        input.projectId,
+        '"Master" is the built-in Master assistant project and cannot be deleted through MCP.',
       );
-      if (
-        masterAssistant !== undefined &&
-        (yield* masterAssistant.isMasterProject(input.projectId))
-      )
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            '"Master" is the built-in Master assistant project and cannot be deleted through MCP.',
-        });
       const projects = yield* Project.ProjectService;
       const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
       return yield* mutateProjectWithClone(projects, clones, {

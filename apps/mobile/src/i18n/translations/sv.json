@@ -1733,7 +1733,6 @@
   "295f90d18675752a": "För många bilagor",
   "0d6604f8740b863c": "Ta bort bilagor tills det finns högst {max}.",
   "55f9621a69825e20": "Det köade meddelandet uppdaterades inte",
-  "97d648223abda254": "Ett köat meddelande kan inte flyttas till en sidochatt. Ta bort {side} eller {btw} för att spara det.",
   "bdf11d0dcd29fc4c": "Kunde inte spara det köade meddelandet",
   "b02695b75d8b050d": "Din redigering finns kvar i inmatningsfältet.",
   "6ad508d2af838010": "Det kan redan ha startat. Din redigering finns kvar i inmatningsfältet.",
@@ -5711,11 +5710,16 @@
   "275b5fe6040f2c1c": "{files, plural, one {Granska {files} ändrad fil, {additions} tillägg, {deletions} borttagningar} other {Granska {files} ändrade filer, {additions} tillägg, {deletions} borttagningar}}",
   "5809fbe98df55338": "strömma live-tänkande",
   "868ed4fea1a3273c": "{count} repon",
-  "96d5140ab885ea4a": "Dream",
   "9859f4879d0e9b1e": "Master-assistentens mapp har inte nått den här enheten ännu. Försök igen.",
   "98d0e231fb56e31d": "Visar gradvis varje tankeblock rad för rad i en förhandsvisning med fast höjd medan agenten arbetar, i stället för att bara visa den senaste sammanfattningsraden.",
   "9c0c86745e089098": "Strömma live-tänkande",
   "c4a35456c7bdc3a1": "{files, plural, one {Granska {files} ändrad fil i {folders}, {additions} tillägg, {deletions} borttagningar} other {Granska {files} ändrade filer i {folders}, {additions} tillägg, {deletions} borttagningar}}",
   "c887abfd190d8b40": "den här mappen",
-  "cb56a55ed4344ed3": "tänkande resonemang"
+  "cb56a55ed4344ed3": "tänkande resonemang",
+  "2333718d601f9867": "Sammanfatta sessionens insikter i arbetsytans minnesdokument",
+  "8a8d11fd50fafe59": "Ett köat meddelande kan inte flyttas till en sidochatt. Ta bort /side, /btw eller /dream för att spara det.",
+  "ce9dedff2cf77aa4": "Arbetsyta rensad",
+  "c2f7484c97db5b47": "Arbetsyta aktiverad",
+  "c357e7458df06230": "Arbetsyta bytt",
+  "9a371bf5162e215b": "Förhandsinspelning"
 }

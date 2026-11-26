@@ -6,7 +6,6 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { availableMasterWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
-import { isMasterProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -24,17 +23,16 @@ import { useContext, useState } from "react";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
 import { selectCanonicalMasterThread, selectMasterDerivedThreads } from "~/lib/chatThreadActions";
-import { useProjects, useQuietThreadShells } from "~/state/entities";
+import { readThreadShells, useProjects, useQuietThreadShells } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useNewThreadHandler } from "./useHandleNewThread";
 
-export function useMasterAssistant() {
+function useMasterAssistantBase() {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projects = useProjects();
-  const threads = useQuietThreadShells();
   const registry = useContext(RegistryContext);
   const router = useRouter();
   const handleNewThread = useNewThreadHandler();
@@ -61,8 +59,7 @@ export function useMasterAssistant() {
   const masterProjectKeys = new Set<string>();
   let masterProject: EnvironmentProject | null = null;
   for (const project of projects) {
-    const root = masterWorkspaceRootFor(project.environmentId);
-    if (isMasterProject(project, root)) {
+    if (project.isMaster) {
       masterProjectKeys.add(`${project.environmentId}:${project.id}`);
       if (project.environmentId === masterEnvironmentId && masterProject === null) {
         masterProject = project;
@@ -70,25 +67,14 @@ export function useMasterAssistant() {
     }
   }
 
-  const masterThread: EnvironmentThreadShell | null = selectCanonicalMasterThread(
-    threads,
-    masterProject,
-  );
-  const masterThreadKey: string | null =
-    masterThread === null
-      ? null
-      : scopedThreadKey(scopeThreadRef(masterThread.environmentId, masterThread.id));
-  const masterDerivedThreads = selectMasterDerivedThreads(threads, {
-    masterProjectKeys,
-    masterThreadKey,
-  });
-
-  const openMaster = async (): Promise<void> => {
+  const openMasterThread = async (existingMasterThread: EnvironmentThreadShell | null) => {
     if (masterEnvironmentId === null || isOpening) return;
-    if (masterThread !== null) {
+    if (existingMasterThread !== null) {
       await router.navigate({
         to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(scopeThreadRef(masterThread.environmentId, masterThread.id)),
+        params: buildThreadRouteParams(
+          scopeThreadRef(existingMasterThread.environmentId, existingMasterThread.id),
+        ),
       });
       return;
     }
@@ -133,10 +119,56 @@ export function useMasterAssistant() {
     masterWorkspaceRoot,
     masterProject,
     masterProjectKeys,
+    isOpening,
+    openMasterThread,
+  };
+}
+
+/** Lightweight hook for action-only callers (e.g. CommandPalette) that reads thread shells lazily on click. */
+export function useMasterAssistantAction() {
+  const { masterEnvironmentId, masterProject, isOpening, openMasterThread } =
+    useMasterAssistantBase();
+  const openMaster = async (): Promise<void> => {
+    const masterThread = selectCanonicalMasterThread(readThreadShells(), masterProject);
+    await openMasterThread(masterThread);
+  };
+  return {
+    masterEnvironmentId,
+    isOpening,
+    openMaster,
+  };
+}
+
+export function useMasterAssistant() {
+  const base = useMasterAssistantBase();
+  const threads = useQuietThreadShells();
+
+  const masterThread: EnvironmentThreadShell | null = selectCanonicalMasterThread(
+    threads,
+    base.masterProject,
+  );
+  const masterThreadKey: string | null =
+    masterThread === null
+      ? null
+      : scopedThreadKey(scopeThreadRef(masterThread.environmentId, masterThread.id));
+  const masterDerivedThreads = selectMasterDerivedThreads(threads, {
+    masterProjectKeys: base.masterProjectKeys,
+    masterThreadKey,
+  });
+
+  const openMaster = async (): Promise<void> => {
+    await base.openMasterThread(masterThread);
+  };
+
+  return {
+    masterEnvironmentId: base.masterEnvironmentId,
+    masterWorkspaceRoot: base.masterWorkspaceRoot,
+    masterProject: base.masterProject,
+    masterProjectKeys: base.masterProjectKeys,
     masterThread,
     masterThreadKey,
     masterDerivedThreads,
-    isOpening,
+    isOpening: base.isOpening,
     openMaster,
   };
 }

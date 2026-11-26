@@ -23,7 +23,7 @@ import {
   PastedTextAttachmentSource,
   type PreviewAnnotationPayload,
   RuntimeMode,
-  type ThreadActiveWorkspace,
+  ThreadActiveWorkspace,
   ThreadContextRecord,
   EnvironmentContextRecord,
   type ServerProvider,
@@ -416,6 +416,7 @@ const PersistedDraftThreadState = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(Schema.String),
   worktreePath: Schema.NullOr(Schema.String),
+  activeWorkspace: Schema.optionalKey(Schema.NullOr(ThreadActiveWorkspace)),
   envMode: DraftThreadEnvModeSchema,
   startFromOrigin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   workspaceExplicit: Schema.optionalKey(Schema.Boolean),
@@ -1998,6 +1999,21 @@ function normalizePersistedDraftThreads(
       const worktreePath = candidateDraftThread.worktreePath;
       const startFromOrigin = candidateDraftThread.startFromOrigin === true;
       const normalizedWorktreePath = typeof worktreePath === "string" ? worktreePath : null;
+      const rawActiveWorkspace = candidateDraftThread.activeWorkspace;
+      const activeWorkspaceRecord =
+        rawActiveWorkspace && typeof rawActiveWorkspace === "object"
+          ? (rawActiveWorkspace as Record<string, unknown>)
+          : null;
+      const normalizedActiveWorkspace: ThreadActiveWorkspace | null | undefined =
+        activeWorkspaceRecord &&
+        typeof activeWorkspaceRecord.name === "string" &&
+        activeWorkspaceRecord.name.length > 0 &&
+        typeof activeWorkspaceRecord.path === "string" &&
+        activeWorkspaceRecord.path.length > 0
+          ? { name: activeWorkspaceRecord.name, path: activeWorkspaceRecord.path }
+          : rawActiveWorkspace === null
+            ? null
+            : undefined;
       const checkoutPullRequest = normalizePersistedCheckoutPullRequest(
         candidateDraftThread.checkoutPullRequest,
       );
@@ -2046,6 +2062,9 @@ function normalizePersistedDraftThreads(
             : DEFAULT_INTERACTION_MODE,
         branch: typeof branch === "string" ? branch : null,
         worktreePath: normalizedWorktreePath,
+        ...(normalizedActiveWorkspace !== undefined
+          ? { activeWorkspace: normalizedActiveWorkspace }
+          : {}),
         envMode: normalizeDraftThreadEnvMode(candidateDraftThread.envMode, normalizedWorktreePath),
         startFromOrigin,
         ...(candidateDraftThread.workspaceExplicit === true ? { workspaceExplicit: true } : {}),
@@ -2836,6 +2855,9 @@ function toHydratedDraftThreadState(
     interactionMode: persistedDraftThread.interactionMode,
     branch: persistedDraftThread.branch,
     worktreePath: persistedDraftThread.worktreePath,
+    ...(persistedDraftThread.activeWorkspace !== undefined
+      ? { activeWorkspace: persistedDraftThread.activeWorkspace }
+      : {}),
     envMode: persistedDraftThread.envMode,
     startFromOrigin: persistedDraftThread.startFromOrigin,
     ...(persistedDraftThread.workspaceExplicit ? { workspaceExplicit: true } : {}),
@@ -3161,31 +3183,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...(worktreeRepositories ? { worktreeRepositories } : {}),
               promotedTo: existing.promotedTo ?? null,
             };
-            const isUnchanged =
-              nextDraftThread.environmentId === existing.environmentId &&
-              nextDraftThread.projectId === existing.projectId &&
-              nextDraftThread.logicalProjectKey === existing.logicalProjectKey &&
-              nextDraftThread.environmentSelection === existing.environmentSelection &&
-              nextDraftThread.loadBalancedEnvironmentId === existing.loadBalancedEnvironmentId &&
-              nextDraftThread.createdAt === existing.createdAt &&
-              nextDraftThread.runtimeMode === existing.runtimeMode &&
-              nextDraftThread.interactionMode === existing.interactionMode &&
-              nextDraftThread.branch === existing.branch &&
-              nextDraftThread.worktreePath === existing.worktreePath &&
-              activeWorkspacesEqual(nextDraftThread.activeWorkspace, existing.activeWorkspace) &&
-              nextDraftThread.envMode === existing.envMode &&
-              nextDraftThread.startFromOrigin === existing.startFromOrigin &&
-              nextDraftThread.workspaceExplicit === existing.workspaceExplicit &&
-              checkoutPullRequestsEqual(
-                nextDraftThread.checkoutPullRequest,
-                existing.checkoutPullRequest,
-              ) &&
-              worktreeRepositoriesEqual(
-                nextDraftThread.worktreeRepositories,
-                existing.worktreeRepositories,
-              ) &&
-              scopedThreadRefsEqual(nextDraftThread.promotedTo, existing.promotedTo);
-            if (isUnchanged) {
+            if (draftThreadsEqual(existing, nextDraftThread)) {
               return state;
             }
             return {

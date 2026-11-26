@@ -385,7 +385,8 @@ export type ModelPreferences = {
 };
 
 /** Compact token-safe preset name for `@preset` model switching and `^preset` subagent calls. */
-export const MODEL_PRESET_NAME_PATTERN = /^[^\s@#^/$:,;()[\]"'`]+$/u;
+export const MODEL_PRESET_NAME_CHAR_CLASS = "[^\\s@#^/$:,;()[\\]\"'`]+";
+export const MODEL_PRESET_NAME_PATTERN = new RegExp(`^${MODEL_PRESET_NAME_CHAR_CLASS}$`, "u");
 export const MAX_MODEL_PRESETS = 100;
 export const ModelPresetName = TrimmedNonEmptyString.check(
   Schema.isMaxLength(64),

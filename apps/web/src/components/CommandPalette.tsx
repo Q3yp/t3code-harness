@@ -74,7 +74,6 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
-  LayersIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -137,13 +136,9 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { useMasterAssistant } from "../hooks/useMasterAssistant";
-import {
-  activeWorkspaceFromSummary,
-  groupEntriesByAgentWorkspace,
-  isPathWithinWorkspace,
-  workspacePathsEqual,
-} from "~/lib/agentWorkspaces";
+import { useMasterAssistantAction } from "../hooks/useMasterAssistant";
+import { useStartAgentWorkspaceThread } from "../hooks/useStartAgentWorkspaceThread";
+import { collectWorkspaceNestedProjectKeys, isPathWithinWorkspace } from "~/lib/agentWorkspaces";
 import { useEnvironmentAgentWorkspaces } from "~/state/agentWorkspaces";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
@@ -259,6 +254,7 @@ import {
 import {
   buildNewThreadInProjectItems,
   buildProjectSearchItems,
+  groupProjectItemsByAgentWorkspace,
 } from "./CommandPaletteProjectItems";
 import {
   CommandPaletteSubmitButton,
@@ -502,9 +498,9 @@ function OpenCommandPaletteDialog(props: {
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject, startScratchThread } =
-    useScratchProject();
-  const { masterEnvironmentId, masterProjectKeys, openMaster } = useMasterAssistant();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
+  const { masterEnvironmentId, openMaster } = useMasterAssistantAction();
+  const startAgentWorkspaceThread = useStartAgentWorkspaceThread();
   const startTriage = useStartTriage();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
@@ -922,28 +918,10 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const startWorkspaceThread = async (workspace: AgentWorkspaceSummary) => {
-    const nextWorkspace = activeWorkspaceFromSummary(workspace);
-    const exactProject = projects.find(
-      (project) =>
-        project.environmentId === workspaceEnvironmentId &&
-        workspacePathsEqual(project.workspaceRoot, workspace.path),
+    await startAgentWorkspaceThread(
+      workspace,
+      workspaceEnvironmentId ?? scratchTargetEnvironmentId,
     );
-    if (exactProject) {
-      await handleNewThread(scopeProjectRef(exactProject.environmentId, exactProject.id), {
-        activeWorkspace: nextWorkspace,
-      });
-      return;
-    }
-    const targetEnvId = workspaceEnvironmentId ?? scratchTargetEnvironmentId;
-    if (targetEnvId !== null) {
-      const scratchProject = await openScratchProject(targetEnvId);
-      if (scratchProject) {
-        await handleNewThread(scopeProjectRef(scratchProject.environmentId, scratchProject.id), {
-          activeWorkspace: nextWorkspace,
-          envMode: "local",
-        });
-      }
-    }
   };
 
   const openWorkspaceFromSearch = async (workspace: AgentWorkspaceSummary) => {
@@ -952,13 +930,11 @@ function OpenCommandPaletteDialog(props: {
       (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
     );
     const workspaceProjectKeys = new Set(
-      projects
-        .filter(
-          (project) =>
-            project.environmentId === workspaceEnvironmentId &&
-            isPathWithinWorkspace(project.workspaceRoot, workspace.path),
-        )
-        .map((project) => `${project.environmentId}:${project.id}`),
+      workspaceEnvironmentId === null
+        ? []
+        : collectWorkspaceNestedProjectKeys(projects, [
+            { environmentId: workspaceEnvironmentId, normalizedPath: workspace.path },
+          ]),
     );
     const latestThread =
       sortThreads(
@@ -995,44 +971,15 @@ function OpenCommandPaletteDialog(props: {
         },
         messages,
       );
-      if (agentWorkspaces.length === 0) return baseProjectItems;
-      const itemByProjectKey = new Map(
-        pickerProjects.map(
-          (project, index) =>
-            [`${project.environmentId}:${project.id}`, baseProjectItems[index]!] as const,
-        ),
-      );
-      const { exactByWorkspacePath, nestedByWorkspacePath, standalone } =
-        groupEntriesByAgentWorkspace({
-          entries: pickerProjects,
-          workspaces: agentWorkspaces,
-          getPath: (project) =>
-            project.environmentId === workspaceEnvironmentId ? project.workspaceRoot : null,
-        });
-      const items: CommandPaletteActionItem[] = [];
-      for (const workspace of agentWorkspaces) {
-        const exactProject = exactByWorkspacePath.get(workspace.path);
-        const pin = exactProject ? projectPin(exactProject) : null;
-        items.push({
-          kind: "action",
-          value: `project:workspace:${workspace.path}`,
-          searchTerms: [workspace.name, workspace.description, workspace.path, "workspace"],
-          title: workspace.name,
-          description: workspace.description || workspace.path,
-          icon: <LayersIcon className="size-4 text-primary" />,
-          ...(pin ? { pin } : {}),
-          run: () => openWorkspaceFromSearch(workspace),
-        });
-        for (const project of nestedByWorkspacePath.get(workspace.path) ?? []) {
-          const item = itemByProjectKey.get(`${project.environmentId}:${project.id}`);
-          if (item) items.push({ ...item, nested: true });
-        }
-      }
-      for (const project of standalone) {
-        const item = itemByProjectKey.get(`${project.environmentId}:${project.id}`);
-        if (item) items.push(item);
-      }
-      return items;
+      return groupProjectItemsByAgentWorkspace({
+        projects: pickerProjects,
+        baseItems: baseProjectItems,
+        workspaces: agentWorkspaces,
+        workspaceEnvironmentId,
+        valuePrefix: "project",
+        pin: projectPin,
+        runWorkspace: openWorkspaceFromSearch,
+      });
     })(),
     rowOrderKey("project"),
     true,
@@ -1046,10 +993,7 @@ function OpenCommandPaletteDialog(props: {
         currentProjectId === null
           ? undefined
           : projectPickerEntries.find((entry) => entry.isPreferred);
-      const nonScratchProjects = pickerProjects.filter(
-        (project) =>
-          !isScratch(project) && !masterProjectKeys.has(`${project.environmentId}:${project.id}`),
-      );
+      const nonScratchProjects = pickerProjects.filter((project) => !isScratch(project));
       const baseProjectItems = buildNewThreadInProjectItems({
         projects: nonScratchProjects,
         currentProjectKey: currentEntry
@@ -1076,48 +1020,15 @@ function OpenCommandPaletteDialog(props: {
           );
         },
       });
-      const projectItems: CommandPaletteActionItem[] =
-        agentWorkspaces.length === 0
-          ? baseProjectItems
-          : (() => {
-              const itemByProjectKey = new Map(
-                nonScratchProjects.map(
-                  (project, index) =>
-                    [`${project.environmentId}:${project.id}`, baseProjectItems[index]!] as const,
-                ),
-              );
-              const { exactByWorkspacePath, nestedByWorkspacePath, standalone } =
-                groupEntriesByAgentWorkspace({
-                  entries: nonScratchProjects,
-                  workspaces: agentWorkspaces,
-                  getPath: (project) =>
-                    project.environmentId === workspaceEnvironmentId ? project.workspaceRoot : null,
-                });
-              const items: CommandPaletteActionItem[] = [];
-              for (const workspace of agentWorkspaces) {
-                const exactProject = exactByWorkspacePath.get(workspace.path);
-                const pin = exactProject ? projectPin(exactProject) : null;
-                items.push({
-                  kind: "action",
-                  value: `new-thread-in:workspace:${workspace.path}`,
-                  searchTerms: [workspace.name, workspace.description, workspace.path, "workspace"],
-                  title: workspace.name,
-                  description: workspace.description || workspace.path,
-                  icon: <LayersIcon className="size-4 text-primary" />,
-                  ...(pin ? { pin } : {}),
-                  run: () => startWorkspaceThread(workspace),
-                });
-                for (const project of nestedByWorkspacePath.get(workspace.path) ?? []) {
-                  const item = itemByProjectKey.get(`${project.environmentId}:${project.id}`);
-                  if (item) items.push({ ...item, nested: true });
-                }
-              }
-              for (const project of standalone) {
-                const item = itemByProjectKey.get(`${project.environmentId}:${project.id}`);
-                if (item) items.push(item);
-              }
-              return items;
-            })();
+      const projectItems = groupProjectItemsByAgentWorkspace({
+        projects: nonScratchProjects,
+        baseItems: baseProjectItems,
+        workspaces: agentWorkspaces,
+        workspaceEnvironmentId,
+        valuePrefix: "new-thread-in",
+        pin: projectPin,
+        runWorkspace: startWorkspaceThread,
+      });
       if (scratchTargetEnvironmentId === null) return projectItems;
 
       const noProjectIndex =

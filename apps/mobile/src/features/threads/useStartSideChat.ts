@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { sideChatDefaultTitle } from "@t3tools/shared/composerTrigger";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
@@ -14,7 +15,7 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -68,7 +69,7 @@ export function useStartSideChat() {
       input: {
         sourceThreadId: source.threadId,
         targetThreadId,
-        title: isDream ? m(msg("Dream")) : m(msg("Side chat")),
+        title: sideChatDefaultTitle(settings.sideChatKind ?? "btw"),
         ...(isDream ? { sideChatKind: "dream" as const } : {}),
         creationSource: "mobile",
       },

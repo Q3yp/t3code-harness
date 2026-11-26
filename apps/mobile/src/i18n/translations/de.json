@@ -1733,7 +1733,6 @@
   "295f90d18675752a": "Zu viele Anhänge",
   "0d6604f8740b863c": "Entferne Anhänge, bis es höchstens {max} sind.",
   "55f9621a69825e20": "Nachricht in der Warteschlange nicht aktualisiert",
-  "97d648223abda254": "Eine eingereihte Nachricht kann nicht in einen Nebenchat verschoben werden. Entferne {side} oder {btw}, um sie zu speichern.",
   "bdf11d0dcd29fc4c": "Die eingereihte Nachricht konnte nicht gespeichert werden",
   "b02695b75d8b050d": "Deine Bearbeitung ist noch im Eingabefeld.",
   "6ad508d2af838010": "Sie wurde möglicherweise bereits gestartet. Deine Bearbeitung ist noch im Eingabefeld.",
@@ -5711,11 +5710,16 @@
   "275b5fe6040f2c1c": "{files, plural, one {{files} geänderte Datei prüfen, {additions} Hinzufügungen, {deletions} Löschungen} other {{files} geänderte Dateien prüfen, {additions} Hinzufügungen, {deletions} Löschungen}}",
   "5809fbe98df55338": "live-denkprozess streamen",
   "868ed4fea1a3273c": "{count} Repos",
-  "96d5140ab885ea4a": "Dream",
   "9859f4879d0e9b1e": "Der Ordner des Master-Assistenten hat dieses Gerät noch nicht erreicht. Bitte erneut versuchen.",
   "98d0e231fb56e31d": "Zeigt jeden Denkblock während der Ausführung Zeile für Zeile in einer Vorschau mit fester Höhe an, statt nur die letzte Zusammenfassungszeile.",
   "9c0c86745e089098": "Live-Denkprozess streamen",
   "c4a35456c7bdc3a1": "{files, plural, one {{files} geänderte Datei in {folders} prüfen, {additions} Hinzufügungen, {deletions} Löschungen} other {{files} geänderte Dateien in {folders} prüfen, {additions} Hinzufügungen, {deletions} Löschungen}}",
   "c887abfd190d8b40": "diesem Ordner",
-  "cb56a55ed4344ed3": "denken schlussfolgern"
+  "cb56a55ed4344ed3": "denken schlussfolgern",
+  "2333718d601f9867": "Erkenntnisse dieser Sitzung in einem Nebendurchlauf in die Workspace-Speicherdokumente übernehmen",
+  "8a8d11fd50fafe59": "Eine eingereihte Nachricht kann nicht in einen Side-Chat verschoben werden. Entferne /side, /btw oder /dream zum Speichern.",
+  "ce9dedff2cf77aa4": "Workspace entfernt",
+  "c2f7484c97db5b47": "Workspace aktiviert",
+  "c357e7458df06230": "Workspace gewechselt",
+  "9a371bf5162e215b": "Vorschauaufnahme"
 }

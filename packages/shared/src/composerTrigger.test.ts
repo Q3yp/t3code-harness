@@ -3,8 +3,9 @@ import { unified } from "unified";
 import { assert, describe, expect, it } from "vite-plus/test";
 
 import {
+  DEFAULT_DREAM_PROMPT,
   detectComposerTrigger,
-  parseDreamCommand,
+  parseAtMentionQuery,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
@@ -178,31 +179,51 @@ describe("serializeComposerFileLink", () => {
 });
 
 describe("parseSideChatCommand", () => {
-  it("reads an optional prompt after /side or /btw", () => {
-    expect(parseSideChatCommand("/side")).toEqual({ prompt: "" });
+  it("reads an optional prompt after /side, /btw, or /dream", () => {
+    expect(parseSideChatCommand("/side")).toEqual({ kind: "btw", prompt: "" });
     expect(parseSideChatCommand("  /SIDE  why does this fail?\nline two ")).toEqual({
+      kind: "btw",
       prompt: "why does this fail?\nline two",
     });
-    expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({ prompt: "check @src/a.ts" });
-  });
-
-  it("ignores other commands and inline mentions", () => {
-    expect(parseSideChatCommand("/sidebar")).toBeNull();
-    expect(parseSideChatCommand("/btwx")).toBeNull();
-    expect(parseSideChatCommand("ask /side later")).toBeNull();
-  });
-});
-
-describe("parseDreamCommand", () => {
-  it("reads an optional focus after /dream", () => {
-    expect(parseDreamCommand("/dream")).toEqual({ prompt: "" });
-    expect(parseDreamCommand("  /DREAM  prune stale memory\nkeep style prefs ")).toEqual({
+    expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({
+      kind: "btw",
+      prompt: "check @src/a.ts",
+    });
+    expect(parseSideChatCommand("/dream")).toEqual({
+      kind: "dream",
+      prompt: DEFAULT_DREAM_PROMPT,
+    });
+    expect(parseSideChatCommand("  /DREAM  prune stale memory\nkeep style prefs ")).toEqual({
+      kind: "dream",
       prompt: "prune stale memory\nkeep style prefs",
     });
   });
 
   it("ignores other commands and inline mentions", () => {
-    expect(parseDreamCommand("/dreaming")).toBeNull();
-    expect(parseDreamCommand("run /dream later")).toBeNull();
+    expect(parseSideChatCommand("/sidebar")).toBeNull();
+    expect(parseSideChatCommand("/btwx")).toBeNull();
+    expect(parseSideChatCommand("/dreaming")).toBeNull();
+    expect(parseSideChatCommand("ask /side later")).toBeNull();
+    expect(parseSideChatCommand("run /dream later")).toBeNull();
+  });
+});
+
+describe("parseAtMentionQuery", () => {
+  it("parses category shortcuts and leaves other colons intact", () => {
+    expect(parseAtMentionQuery("p:opus")).toEqual({
+      category: "preset",
+      query: "opus",
+      prefix: "p:",
+    });
+    expect(parseAtMentionQuery("f:src/ws.ts")).toEqual({
+      category: "path",
+      query: "src/ws.ts",
+      prefix: "f:",
+    });
+    expect(parseAtMentionQuery("gpt:traex")).toEqual({
+      category: "all",
+      query: "gpt:traex",
+      prefix: null,
+    });
   });
 });

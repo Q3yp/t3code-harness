@@ -1,4 +1,5 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import { matchLeadingSubagentPresetToken } from "@t3tools/client-runtime/composer-model-presets";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -104,23 +105,22 @@ function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerIn
 }
 
 // Leading `^preset ` at the start of the prompt; waits for whitespace like `$skill`.
-const LEADING_SUBAGENT_PRESET_TOKEN_REGEX = /^([ \t]*)\^([^\s@#^/$:,;()[\]"'`]+)(?=\s)/u;
-
 function collectLeadingSubagentPresetToken(
   text: string,
   inlineTokens: ReadonlyArray<ComposerInlineToken>,
 ) {
-  const match = LEADING_SUBAGENT_PRESET_TOKEN_REGEX.exec(text);
+  const match = matchLeadingSubagentPresetToken(text);
   if (!match) return [];
-  const prefix = match[1] ?? "";
-  const presetName = match[2] ?? "";
-  if (!presetName) return [];
-  const start = prefix.length;
-  const end = start + 1 + presetName.length;
   const taken = [...inlineTokens, ...composerMathRanges(text, markdownMathRanges)];
-  if (taken.some((range) => start < range.end && end > range.start)) return [];
+  if (taken.some((range) => match.start < range.end && match.end > range.start)) return [];
   return [
-    { type: "subagent-preset" as const, presetName, source: text.slice(start, end), start, end },
+    {
+      type: "subagent-preset" as const,
+      presetName: match.presetName,
+      source: match.source,
+      start: match.start,
+      end: match.end,
+    },
   ];
 }
 

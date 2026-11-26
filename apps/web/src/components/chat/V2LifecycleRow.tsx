@@ -784,19 +784,17 @@ function HandoffEndpoint(props: {
 
 function WorkspaceHandoffEndpoint(props: { readonly workspace: ThreadActiveWorkspace }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            tabIndex={0}
-            className="inline-flex min-w-0 items-center gap-1 rounded-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <span className="truncate">{props.workspace.name}</span>
-          </span>
-        }
-      />
-      <TooltipPopup>{props.workspace.path}</TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <span
+          tabIndex={0}
+          className="inline-flex min-w-0 items-center gap-1 rounded-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span className="truncate">{props.workspace.name}</span>
+        </span>
+      }
+      label={props.workspace.path}
+    />
   );
 }
 

@@ -185,7 +185,7 @@ export function buildAgentWorkspacesInstructions(
 }
 
 /** Concise operating context when running inside the dedicated Master assistant folder. */
-function buildMasterAssistantInstructions(
+export function buildMasterAssistantInstructions(
   runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "masterAssistant">,
 ): string {
   const master = runtimePolicy.masterAssistant;

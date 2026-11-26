@@ -1,4 +1,5 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import {
   type AgentWorkspaceCreateResult,
   type AgentWorkspaceError,
@@ -11,8 +12,9 @@ import {
   type AgentWorkspaceMcpListResult,
   type AgentWorkspaceRegisterResult,
   type AgentWorkspaceUnregisterResult,
-  CommandId,
   type ProjectId,
+  type ThreadActiveWorkspace,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -25,7 +27,12 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as AgentWorkspaceService from "../workspace/AgentWorkspaceService.ts";
 import * as AgentWorkspaceProjectSync from "../workspace/AgentWorkspaceProjectSync.ts";
-import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import {
+  requireThreadScope as requireMcpThreadScope,
+  type McpInvocationScope,
+  type McpThreadInvocationScope,
+} from "./McpInvocationContext.ts";
+import { newCommandId } from "./threadAccess.ts";
 
 export class AgentWorkspaceMcpService extends Context.Service<
   AgentWorkspaceMcpService,
@@ -94,19 +101,12 @@ const make = Effect.gen(function* () {
   );
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
-  const platform = yield* HostProcess.Platform;
-  // Serialize activations per thread so concurrent tool calls do not queue duplicate continuations.
-  const activationsInFlight = new Set<string>();
+  const threadWorkspaceLock = yield* KeyedLock.make<ThreadId>();
 
   const requireThreadScope = (scope: McpInvocationScope) =>
-    scope.thread === undefined
-      ? Effect.fail(
-          failure(
-            "thread_credential_required",
-            "Activating or clearing a workspace acts on the calling T3 thread, so it needs an agent running inside T3 Code.",
-          ),
-        )
-      : Effect.succeed(scope as McpThreadInvocationScope);
+    requireMcpThreadScope(scope, "Activating or clearing a workspace").pipe(
+      Effect.mapError((error) => failure("thread_credential_required", error.message)),
+    );
 
   const loadThread = (scope: McpThreadInvocationScope) =>
     threadManagement.getThreadRecords(scope.thread.threadId, []).pipe(
@@ -143,21 +143,39 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const commandId = (scope: McpThreadInvocationScope, operation: string) =>
-    random.uuidV4().pipe(
-      Effect.map((uuid) =>
-        CommandId.make(
-          [
-            "command",
-            "mcp",
-            encodeURIComponent(scope.thread.providerSessionId),
-            operation,
-            uuid,
-          ].join(":"),
-        ),
-      ),
-      Effect.orDie,
-    );
+  const dispatchActiveWorkspace = Effect.fn("AgentWorkspaceMcpService.dispatchActiveWorkspace")(
+    function* (
+      threadId: ThreadId,
+      activeWorkspace: ThreadActiveWorkspace | null,
+      failurePrefix: string,
+    ) {
+      const commandId = yield* newCommandId().pipe(
+        Effect.provideService(SecureRandom.SecureRandom, random),
+      );
+      yield* threadManagement
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId,
+          threadId,
+          activeWorkspace,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.failCause(cause as Cause.Cause<never>)
+              : Effect.fail(
+                  failure(
+                    "operation_failed",
+                    `${failurePrefix}: ${errorMessage(Cause.squash(cause))}`,
+                  ),
+                ),
+          ),
+        );
+    },
+  );
+
+  const syncWorkspaceProject = (workspacePath: string) =>
+    projectSync === undefined ? Effect.void : projectSync.syncWorkspace(workspacePath);
 
   const list: AgentWorkspaceMcpService["Service"]["list"] = Effect.fn(
     "AgentWorkspaceMcpService.list",
@@ -193,9 +211,8 @@ const make = Effect.gen(function* () {
     const currentPath = projection.thread.activeWorkspace?.path ?? null;
     const sameWorkspace =
       currentPath !== null &&
-      (platform === "win32"
-        ? currentPath.toLowerCase() === live.workspace.path.toLowerCase()
-        : currentPath === live.workspace.path);
+      normalizeProjectPathForComparison(currentPath) ===
+        normalizeProjectPathForComparison(live.workspace.path);
 
     if (sameWorkspace) {
       return {
@@ -209,29 +226,11 @@ const make = Effect.gen(function* () {
       };
     }
 
-    const id = yield* commandId(scope, "workspace-activate");
-    yield* threadManagement
-      .dispatch({
-        type: "thread.metadata.update",
-        commandId: id,
-        threadId: scope.thread.threadId,
-        activeWorkspace: {
-          name: live.workspace.name,
-          path: live.workspace.path,
-        },
-      })
-      .pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.failCause(cause as Cause.Cause<never>)
-            : Effect.fail(
-                failure(
-                  "operation_failed",
-                  `Unable to activate workspace '${live.workspace.name}': ${errorMessage(Cause.squash(cause))}`,
-                ),
-              ),
-        ),
-      );
+    yield* dispatchActiveWorkspace(
+      scope.thread.threadId,
+      { name: live.workspace.name, path: live.workspace.path },
+      `Unable to activate workspace '${live.workspace.name}'`,
+    );
 
     return {
       name: live.workspace.name,
@@ -248,21 +247,9 @@ const make = Effect.gen(function* () {
     "AgentWorkspaceMcpService.activate",
   )(function* (callerScope, input) {
     const scope = yield* requireThreadScope(callerScope);
-    return yield* Effect.uninterruptibleMask((restore) =>
-      Effect.suspend(() => {
-        if (activationsInFlight.has(scope.thread.threadId)) {
-          return Effect.fail(
-            failure(
-              "invalid_request",
-              `A workspace activation is already in progress for thread '${scope.thread.threadId}'.`,
-            ),
-          );
-        }
-        activationsInFlight.add(scope.thread.threadId);
-        return restore(performActivate(scope, input)).pipe(
-          Effect.ensuring(Effect.sync(() => activationsInFlight.delete(scope.thread.threadId))),
-        );
-      }),
+    return yield* threadWorkspaceLock.withLock(
+      scope.thread.threadId,
+      performActivate(scope, input),
     );
   });
 
@@ -270,59 +257,47 @@ const make = Effect.gen(function* () {
     "AgentWorkspaceMcpService.clear",
   )(function* (callerScope, _input) {
     const scope = yield* requireThreadScope(callerScope);
-    const projection = yield* loadThread(scope);
-    if (projection.thread.archivedAt !== null) {
-      return yield* failure(
-        "invalid_request",
-        `Thread '${scope.thread.threadId}' is archived and cannot clear its workspace.`,
-      );
-    }
-    const project = yield* loadProject(scope, projection.thread.projectId);
-    const restoredCwd = projection.thread.worktreePath ?? project.workspaceRoot;
-    const previous = projection.thread.activeWorkspace ?? null;
-    if (previous === null) {
-      return {
-        clearedWorkspace: null,
-        restoredCwd,
-        note: `No workspace is active on this thread. Target directory remains ${restoredCwd}.`,
-      };
-    }
+    return yield* threadWorkspaceLock.withLock(
+      scope.thread.threadId,
+      Effect.gen(function* () {
+        const projection = yield* loadThread(scope);
+        if (projection.thread.archivedAt !== null) {
+          return yield* failure(
+            "invalid_request",
+            `Thread '${scope.thread.threadId}' is archived and cannot clear its workspace.`,
+          );
+        }
+        const project = yield* loadProject(scope, projection.thread.projectId);
+        const restoredCwd = projection.thread.worktreePath ?? project.workspaceRoot;
+        const previous = projection.thread.activeWorkspace ?? null;
+        if (previous === null) {
+          return {
+            clearedWorkspace: null,
+            restoredCwd,
+            note: `No workspace is active on this thread. Target directory remains ${restoredCwd}.`,
+          };
+        }
 
-    const id = yield* commandId(scope, "workspace-clear");
-    yield* threadManagement
-      .dispatch({
-        type: "thread.metadata.update",
-        commandId: id,
-        threadId: scope.thread.threadId,
-        activeWorkspace: null,
-      })
-      .pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.failCause(cause as Cause.Cause<never>)
-            : Effect.fail(
-                failure(
-                  "operation_failed",
-                  `Unable to clear active workspace: ${errorMessage(Cause.squash(cause))}`,
-                ),
-              ),
-        ),
-      );
+        yield* dispatchActiveWorkspace(
+          scope.thread.threadId,
+          null,
+          "Unable to clear active workspace",
+        );
 
-    return {
-      clearedWorkspace: previous,
-      restoredCwd,
-      note: `Cleared workspace '${previous.name}'. Continue in this turn with target directory ${restoredCwd} (use paths under it or cd into it when running commands).`,
-    };
+        return {
+          clearedWorkspace: previous,
+          restoredCwd,
+          note: `Cleared workspace '${previous.name}'. Continue in this turn with target directory ${restoredCwd} (use paths under it or cd into it when running commands).`,
+        };
+      }),
+    );
   });
 
   const register: AgentWorkspaceMcpService["Service"]["register"] = Effect.fn(
     "AgentWorkspaceMcpService.register",
   )(function* (_scope, workspacePath) {
     return yield* workspaces.register(workspacePath).pipe(
-      Effect.tap((result) =>
-        projectSync === undefined ? Effect.void : projectSync.syncWorkspace(result.workspace.path),
-      ),
+      Effect.tap((result) => syncWorkspaceProject(result.workspace.path)),
       Effect.mapError(mapWorkspaceError),
     );
   });
@@ -331,9 +306,7 @@ const make = Effect.gen(function* () {
     "AgentWorkspaceMcpService.create",
   )(function* (_scope, input) {
     return yield* workspaces.create(input).pipe(
-      Effect.tap((result) =>
-        projectSync === undefined ? Effect.void : projectSync.syncWorkspace(result.workspace.path),
-      ),
+      Effect.tap((result) => syncWorkspaceProject(result.workspace.path)),
       Effect.mapError(mapWorkspaceError),
     );
   });

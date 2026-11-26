@@ -1,13 +1,8 @@
 import {
-  applyLiveThinkingTimer,
-  createInitialLiveThinkingDisplay,
-  isLiveThinkingBlockReady,
-  liveThinkingBlocks,
-  liveThinkingBlockSlotCount,
-  planLiveThinkingTimer,
-  reconcileLiveThinkingDisplay,
-} from "@t3tools/client-runtime/work-log/presentation";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+  createLiveThinkingController,
+  LIVE_THINKING_CLEAR_MS,
+} from "@t3tools/client-runtime/work-log/live-thinking";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 
@@ -71,33 +66,20 @@ export function LiveThinkingStream({
   active: boolean;
 }) {
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const blocks = liveThinkingBlocks(text);
-  const latestBlock = blocks.at(-1);
-  const latestBlockKey = latestBlock ? `${scopeKey}:${latestBlock.key}` : "";
-
   const containerRef = useRef<HTMLDivElement>(null);
-  const shownAtRef = useRef<{ blockKey: string; time: number } | null>(null);
-  const latestBlockSeenRef = useRef<{ blockKey: string; time: number } | null>(null);
-  const clearingStartedAtRef = useRef<{ blockKey: string; time: number } | null>(null);
   const [visible, setVisible] = useState(true);
-
-  const targetInput = {
-    scopeKey,
-    blockKey: latestBlockKey,
-    block: latestBlock,
-    blockCount: blocks.length,
-    active,
-    reducedMotion: prefersReducedMotion,
-  };
-
-  const [display, setDisplay] = useState(() => createInitialLiveThinkingDisplay(targetInput));
-
-  const readLatestTarget = useEffectEvent(() => ({
-    scopeKey,
-    blockKey: latestBlockKey,
-    block: latestBlock,
-    active,
-  }));
+  const [controller] = useState(() =>
+    createLiveThinkingController({
+      initial: {
+        scopeKey,
+        text,
+        active,
+        reducedMotion: prefersReducedMotion,
+        paused: false,
+      },
+    }),
+  );
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks offscreen/background visibility to pause timers when the live row is not visible
   useEffect(() => {
@@ -124,124 +106,21 @@ export function LiveThinkingStream({
     };
   }, []);
 
-  const reconciled = reconcileLiveThinkingDisplay(display, targetInput);
-  if (reconciled !== display) {
-    setDisplay(reconciled);
-  }
-
-  const totalSlots = reconciled ? liveThinkingBlockSlotCount(reconciled.block) : 0;
-  const displayScopeKey = reconciled?.scopeKey ?? "";
-  const displayBlockKey = reconciled?.blockKey ?? "";
-  const displayPhase = reconciled?.phase ?? null;
-  const displayRevealedCount = reconciled?.revealedCount ?? 0;
-  const hasUnrevealedSlots = reconciled !== null && reconciled.revealedCount < totalSlots;
-  const pendingBlockKey =
-    reconciled !== null && reconciled.phase === "showing" && reconciled.blockKey !== latestBlockKey
-      ? latestBlockKey
-      : "";
-  const pendingBlockReady =
-    pendingBlockKey !== "" && latestBlock !== undefined
-      ? isLiveThinkingBlockReady(latestBlock)
-      : true;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives timed line-by-line progressive reveal and block replacement
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes streaming props and visibility into the external live-thinking timer controller
   useEffect(() => {
-    if (!displayScopeKey || !displayBlockKey || !displayPhase || prefersReducedMotion || !visible) {
-      return;
-    }
-    const now = Date.now();
-    if (shownAtRef.current?.blockKey !== displayBlockKey) {
-      shownAtRef.current = { blockKey: displayBlockKey, time: now };
-    }
-    if (pendingBlockKey) {
-      if (latestBlockSeenRef.current?.blockKey !== pendingBlockKey) {
-        latestBlockSeenRef.current = { blockKey: pendingBlockKey, time: now };
-      }
-    } else {
-      latestBlockSeenRef.current = null;
-    }
-    if (displayPhase === "clearing") {
-      if (clearingStartedAtRef.current?.blockKey !== displayBlockKey) {
-        clearingStartedAtRef.current = { blockKey: displayBlockKey, time: now };
-      }
-    } else {
-      clearingStartedAtRef.current = null;
-    }
-    const plan = planLiveThinkingTimer(
-      {
-        blockKey: displayBlockKey,
-        phase: displayPhase,
-        hasUnrevealedSlots,
-      },
-      {
-        latestBlockKey: pendingBlockKey || displayBlockKey,
-        latestBlockReady: pendingBlockReady,
-        active,
-        elapsedSinceShownMs: now - shownAtRef.current.time,
-        elapsedSinceLatestBlockMs: latestBlockSeenRef.current
-          ? now - latestBlockSeenRef.current.time
-          : 0,
-        elapsedSinceClearingMs: clearingStartedAtRef.current
-          ? now - clearingStartedAtRef.current.time
-          : 0,
-      },
-    );
-    if (!plan) return;
-    const timer = window.setTimeout(() => {
-      if (plan.kind === "commit-cleared") {
-        const target = readLatestTarget();
-        if (target.scopeKey !== displayScopeKey) return;
-        shownAtRef.current = target.block ? { blockKey: target.blockKey, time: Date.now() } : null;
-        clearingStartedAtRef.current = null;
-        setDisplay((current) =>
-          current && current.scopeKey !== displayScopeKey
-            ? current
-            : applyLiveThinkingTimer(current, plan.kind, target),
-        );
-        return;
-      }
-      if (plan.kind === "begin-clear") {
-        clearingStartedAtRef.current = { blockKey: displayBlockKey, time: Date.now() };
-        setDisplay((current) =>
-          current && current.scopeKey === displayScopeKey
-            ? applyLiveThinkingTimer(current, plan.kind)
-            : current,
-        );
-        return;
-      }
-      setDisplay((current) =>
-        current &&
-        current.scopeKey === displayScopeKey &&
-        current.revealedCount === displayRevealedCount
-          ? applyLiveThinkingTimer(current, plan.kind)
-          : current,
-      );
-    }, plan.delayMs);
-    return () => window.clearTimeout(timer);
-  }, [
-    displayScopeKey,
-    displayBlockKey,
-    displayPhase,
-    displayRevealedCount,
-    hasUnrevealedSlots,
-    pendingBlockKey,
-    pendingBlockReady,
-    active,
-    prefersReducedMotion,
-    visible,
-  ]);
+    controller.update({
+      scopeKey,
+      text,
+      active,
+      reducedMotion: prefersReducedMotion,
+      paused: !visible,
+    });
+  }, [controller, scopeKey, text, active, prefersReducedMotion, visible]);
 
-  if (!reconciled) return null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cleans up active reveal/clear timers on unmount
+  useEffect(() => () => controller.dispose(), [controller]);
 
-  const hasHeading = reconciled.block.heading !== null;
-  const showHeading = hasHeading && reconciled.revealedCount > 0;
-  const visibleBodyLineCount = Math.max(0, reconciled.revealedCount - (hasHeading ? 1 : 0));
-  const visibleBodyLines = reconciled.block.lines.slice(0, visibleBodyLineCount);
-  const isSettled =
-    !active &&
-    reconciled.phase === "showing" &&
-    reconciled.blockKey === latestBlockKey &&
-    reconciled.revealedCount >= totalSlots;
+  if (!snapshot) return null;
 
   return (
     <div
@@ -249,30 +128,33 @@ export function LiveThinkingStream({
       data-live-thinking-stream
       className={cn(
         "chat-markdown relative w-full overflow-hidden text-sm leading-relaxed text-foreground",
-        isSettled
+        snapshot.isSettled
           ? "max-h-[6.25rem]"
           : "h-[6.25rem] [mask-image:linear-gradient(to_bottom,black_88%,transparent)]",
       )}
     >
       <div
-        key={reconciled.blockKey}
+        key={snapshot.blockKey}
+        style={
+          prefersReducedMotion ? undefined : { transitionDuration: `${LIVE_THINKING_CLEAR_MS}ms` }
+        }
         className={cn(
           "flex min-w-0 flex-col gap-0.5",
-          !prefersReducedMotion && "transition-opacity duration-150 ease-out",
-          reconciled.phase === "clearing" ? "opacity-0" : "opacity-100",
+          !prefersReducedMotion && "transition-opacity ease-out",
+          snapshot.phase === "clearing" ? "opacity-0" : "opacity-100",
         )}
       >
-        {showHeading ? (
+        {snapshot.showHeading ? (
           <span
-            key={`${reconciled.blockKey}:heading`}
+            key={`${snapshot.blockKey}:heading`}
             className="live-thinking-line-in block truncate font-bold text-foreground"
           >
-            {reconciled.block.heading}
+            {snapshot.heading}
           </span>
         ) : null}
-        {visibleBodyLines.map((line) => (
+        {snapshot.visibleLines.map((line) => (
           <span
-            key={`${reconciled.blockKey}:${line.id}`}
+            key={`${snapshot.blockKey}:${line.id}`}
             className="live-thinking-line-in block text-foreground"
           >
             {renderInlineThoughtMarkdown(line.markdown)}

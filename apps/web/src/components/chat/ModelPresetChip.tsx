@@ -43,11 +43,13 @@ const modelPresetChipPresentationAtom = Atom.family((key: string) =>
     if (!config) return null;
     const preset = findModelPresetByName(config.settings.modelPresets, presetName);
     if (!preset) return null;
-    const entries = brandProviderInstanceEntries(
-      deriveProviderInstanceEntries(config.providers),
-      config.settings,
+    const provider = config.providers.find(
+      (candidate) => candidate.instanceId === preset.modelSelection.instanceId,
     );
-    const display = describeModelPreset(preset, entries, config.providers);
+    const entries = provider
+      ? brandProviderInstanceEntries(deriveProviderInstanceEntries([provider]), config.settings)
+      : [];
+    const display = describeModelPreset(preset, entries);
     const next: ModelPresetChipPresentation = {
       name: preset.name,
       summaryLabel: display.summaryLabel,

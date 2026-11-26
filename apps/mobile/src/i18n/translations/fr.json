@@ -1733,7 +1733,6 @@
   "295f90d18675752a": "Trop de pièces jointes",
   "0d6604f8740b863c": "Retirez des pièces jointes pour n’en garder que {max} au maximum.",
   "55f9621a69825e20": "Message en file d’attente non mis à jour",
-  "97d648223abda254": "Un message en file d’attente ne peut pas passer dans une discussion annexe. Retirez {side} ou {btw} pour l’enregistrer.",
   "bdf11d0dcd29fc4c": "Impossible d’enregistrer le message en file d’attente",
   "b02695b75d8b050d": "Votre modification est toujours dans la zone de saisie.",
   "6ad508d2af838010": "Il a peut-être déjà démarré. Votre modification est toujours dans la zone de saisie.",
@@ -5705,11 +5704,16 @@
   "275b5fe6040f2c1c": "{files, plural, one {Relire {files} fichier modifié, {additions} ajouts, {deletions} suppressions} other {Relire {files} fichiers modifiés, {additions} ajouts, {deletions} suppressions}}",
   "5809fbe98df55338": "afficher la réflexion en direct",
   "868ed4fea1a3273c": "{count} dépôts",
-  "96d5140ab885ea4a": "Dream",
   "9859f4879d0e9b1e": "Le dossier de l'assistant Master n'a pas encore atteint cet appareil. Réessayez.",
   "98d0e231fb56e31d": "Révèle progressivement chaque bloc de réflexion ligne par ligne dans un aperçu à hauteur fixe pendant que l'agent travaille, au lieu d'afficher uniquement la dernière ligne de résumé.",
   "9c0c86745e089098": "Afficher la réflexion en direct",
   "c4a35456c7bdc3a1": "{files, plural, one {Relire {files} fichier modifié dans {folders}, {additions} ajouts, {deletions} suppressions} other {Relire {files} fichiers modifiés dans {folders}, {additions} ajouts, {deletions} suppressions}}",
   "c887abfd190d8b40": "ce dossier",
-  "cb56a55ed4344ed3": "réflexion raisonnement"
+  "cb56a55ed4344ed3": "réflexion raisonnement",
+  "2333718d601f9867": "Consolider les enseignements de la session dans les documents mémoire de l'espace de travail",
+  "8a8d11fd50fafe59": "Un message en file d'attente ne peut pas être déplacé dans une discussion parallèle. Supprimez /side, /btw ou /dream pour l'enregistrer.",
+  "ce9dedff2cf77aa4": "Workspace effacé",
+  "c2f7484c97db5b47": "Workspace activé",
+  "c357e7458df06230": "Workspace changé",
+  "9a371bf5162e215b": "Enregistrement d’aperçu"
 }

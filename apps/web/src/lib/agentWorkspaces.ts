@@ -3,14 +3,12 @@ import type {
   EnvironmentId,
   ThreadActiveWorkspace,
 } from "@t3tools/contracts";
+import { normalizeProjectPathForComparison, workspaceRelativeFilePath } from "@t3tools/shared/path";
 
 const WORKSPACE_SCOPE_PREFIX = "agent-workspace:";
 
 function normalizeWorkspacePath(value: string): string {
-  const replaced = value.trim().replaceAll("\\", "/");
-  const stripped = replaced.length > 1 ? replaced.replace(/\/+$/u, "") : replaced;
-  // Windows drive paths (e.g. C:/...) compare case-insensitively.
-  return /^[A-Za-z]:\//u.test(stripped) ? stripped.toLowerCase() : stripped;
+  return normalizeProjectPathForComparison(value).replaceAll("\\", "/");
 }
 
 export function workspacePathsEqual(
@@ -22,11 +20,7 @@ export function workspacePathsEqual(
 }
 
 export function isPathWithinWorkspace(candidatePath: string, workspacePath: string): boolean {
-  const candidate = normalizeWorkspacePath(candidatePath);
-  const root = normalizeWorkspacePath(workspacePath);
-  if (candidate === root) return true;
-  const prefix = root.endsWith("/") ? root : `${root}/`;
-  return candidate.startsWith(prefix);
+  return workspaceRelativeFilePath(candidatePath.trim(), workspacePath.trim()) !== null;
 }
 
 function findContainingAgentWorkspace<T extends Pick<AgentWorkspaceSummary, "path">>(
@@ -77,10 +71,42 @@ export function activeWorkspaceFromSummary(
   return { name: workspace.name, path: workspace.path };
 }
 
-export function groupEntriesByAgentWorkspace<
-  T,
-  W extends Pick<AgentWorkspaceSummary, "path">,
->(input: {
+export function findExactAgentWorkspaceProject<
+  T extends { readonly environmentId: EnvironmentId; readonly workspaceRoot: string },
+>(
+  projects: ReadonlyArray<T>,
+  environmentId: EnvironmentId | null,
+  workspacePath: string,
+): T | undefined {
+  if (environmentId === null) return undefined;
+  return projects.find(
+    (project) =>
+      project.environmentId === environmentId &&
+      workspacePathsEqual(project.workspaceRoot, workspacePath),
+  );
+}
+
+export function collectWorkspaceNestedProjectKeys(
+  projects: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly id: string;
+    readonly workspaceRoot: string;
+  }>,
+  scopes: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly normalizedPath: string }>,
+): Array<string> {
+  if (scopes.length === 0) return [];
+  return projects
+    .filter((project) =>
+      scopes.some(
+        (scope) =>
+          scope.environmentId === project.environmentId &&
+          isPathWithinWorkspace(project.workspaceRoot, scope.normalizedPath),
+      ),
+    )
+    .map((project) => `${project.environmentId}:${project.id}`);
+}
+
+function groupEntriesByAgentWorkspace<T, W extends Pick<AgentWorkspaceSummary, "path">>(input: {
   readonly entries: ReadonlyArray<T>;
   readonly workspaces: ReadonlyArray<W>;
   readonly getPath: (entry: T) => string | null;
@@ -110,4 +136,38 @@ export function groupEntriesByAgentWorkspace<
     nestedByWorkspacePath.set(containing.path, list);
   }
   return { exactByWorkspacePath, nestedByWorkspacePath, standalone };
+}
+
+export function flattenEntriesByAgentWorkspace<
+  T,
+  W extends Pick<AgentWorkspaceSummary, "path">,
+  R,
+>(input: {
+  readonly entries: ReadonlyArray<T>;
+  readonly workspaces: ReadonlyArray<W>;
+  readonly getPath: (entry: T) => string | null;
+  readonly mapWorkspace: (workspace: W, exactEntry: T | undefined) => R;
+  readonly mapEntry: (entry: T, nestedUnderWorkspace: boolean) => R | null;
+}): {
+  readonly items: Array<R>;
+  readonly exactByWorkspacePath: Map<string, T>;
+} {
+  const { exactByWorkspacePath, nestedByWorkspacePath, standalone } = groupEntriesByAgentWorkspace({
+    entries: input.entries,
+    workspaces: input.workspaces,
+    getPath: input.getPath,
+  });
+  const items: Array<R> = [];
+  for (const workspace of input.workspaces) {
+    items.push(input.mapWorkspace(workspace, exactByWorkspacePath.get(workspace.path)));
+    for (const entry of nestedByWorkspacePath.get(workspace.path) ?? []) {
+      const mapped = input.mapEntry(entry, true);
+      if (mapped !== null) items.push(mapped);
+    }
+  }
+  for (const entry of standalone) {
+    const mapped = input.mapEntry(entry, false);
+    if (mapped !== null) items.push(mapped);
+  }
+  return { items, exactByWorkspacePath };
 }

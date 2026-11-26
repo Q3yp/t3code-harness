@@ -1,8 +1,5 @@
 import { useGT, useMessages } from "gt-react";
-import {
-  type AtMentionCategory,
-  parseAtMentionQuery,
-} from "@t3tools/client-runtime/composer-model-presets";
+import { type AtMentionCategory, parseAtMentionQuery } from "@t3tools/shared/composerTrigger";
 import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -89,7 +86,6 @@ export function useComposerMenuItems({
   questionAttachmentTarget,
   modelMentions,
   modelPresets,
-  providers,
   subagentPresetAvailable,
   activeAtCategory,
 }: {
@@ -116,7 +112,6 @@ export function useComposerMenuItems({
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
   readonly modelPresets: ReadonlyArray<ModelPreset>;
-  readonly providers: ReadonlyArray<ServerProvider>;
   readonly subagentPresetAvailable: boolean;
   readonly activeAtCategory: AtMentionCategory;
 }) {
@@ -144,8 +139,11 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
+  // Empty `@` shows files/presets only; skip mounting thread shells and RPC search until typed or `@t:`.
   const wantsThreads =
-    isPathTrigger && (effectiveAtCategory === "all" || effectiveAtCategory === "thread");
+    isPathTrigger &&
+    (effectiveAtCategory === "thread" ||
+      (effectiveAtCategory === "all" && pathTriggerQuery.trim().length > 0));
   const wantsFiles =
     isPathTrigger && (effectiveAtCategory === "all" || effectiveAtCategory === "path");
   const environmentThreadShells = useVisibleThreadShells(wantsThreads);
@@ -246,7 +244,6 @@ export function useComposerMenuItems({
       return matchComposerModelPresetItems({
         presets: modelPresets,
         instanceEntries: modelMentions.instanceEntries,
-        providers,
         query: composerTrigger.query,
         mode: "subagent",
         limit: 12,
@@ -257,25 +254,22 @@ export function useComposerMenuItems({
         effectiveAtCategory === "all" ||
         effectiveAtCategory === "preset" ||
         effectiveAtCategory === "model";
-      const includeThreads = effectiveAtCategory === "all" || effectiveAtCategory === "thread";
       const includeEnvironments =
         questionAttachmentTarget === null &&
         offersMachines &&
         (effectiveAtCategory === "all" || effectiveAtCategory === "environment");
       const includeModels = effectiveAtCategory === "all" || effectiveAtCategory === "model";
-      const includeFiles = effectiveAtCategory === "all" || effectiveAtCategory === "path";
       return [
         ...(includePresets
           ? matchComposerModelPresetItems({
               presets: modelPresets,
               instanceEntries: modelMentions.instanceEntries,
-              providers,
               query: pathTriggerQuery,
               mode: "switch",
               limit: effectiveAtCategory === "preset" ? 12 : 5,
             })
           : []),
-        ...(includeThreads
+        ...(wantsThreads
           ? matchComposerThreadItems(
               {
                 shells: environmentThreadShells,
@@ -310,7 +304,7 @@ export function useComposerMenuItems({
               allowEmptyQuery: effectiveAtCategory === "model",
             })
           : []),
-        ...(includeFiles
+        ...(wantsFiles
           ? workspaceEntries.entries.map((entry) => ({
               id: `path:${entry.kind}:${entry.path}`,
               type: "path" as const,

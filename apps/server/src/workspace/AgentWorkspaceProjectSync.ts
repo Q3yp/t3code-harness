@@ -1,5 +1,4 @@
 import { CommandId, type Project, ProjectId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -13,6 +12,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as AgentWorkspaceService from "./AgentWorkspaceService.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
+import { normalizeWorkspacePathKey, resolveRealPathOrLexical } from "./workspacePathUtils.ts";
 
 const SYNC_COOLDOWN_MS = 30_000;
 
@@ -48,14 +48,10 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
-  const platform = yield* HostProcess.Platform;
   const syncLock = yield* Semaphore.make(1);
   let nextSyncAllowedAt = 0;
 
-  const normalizeKey = (target: string) => {
-    const resolved = path.resolve(target);
-    return platform === "win32" ? resolved.toLowerCase() : resolved;
-  };
+  const normalizeKey = (target: string) => normalizeWorkspacePathKey(target, path);
 
   const exists = (target: string) =>
     fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
@@ -66,10 +62,7 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const realPathOrResolved = (target: string) => {
-    const resolved = path.resolve(target);
-    return fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved));
-  };
+  const realPathOrResolved = (target: string) => resolveRealPathOrLexical(fileSystem, path, target);
 
   const listChildDirectories = (folder: string) =>
     fileSystem.readDirectory(folder).pipe(

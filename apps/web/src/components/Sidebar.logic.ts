@@ -596,7 +596,7 @@ export interface SidebarWorkspaceScope {
   readonly normalizedPath: string;
 }
 
-export function threadMatchesWorkspaceScopes(
+function threadMatchesWorkspaceScopes(
   thread: {
     readonly environmentId: EnvironmentId;
     readonly activeWorkspace?: { readonly path: string } | null | undefined;
@@ -608,6 +608,24 @@ export function threadMatchesWorkspaceScopes(
     (scope) =>
       scope.environmentId === thread.environmentId &&
       isPathWithinWorkspace(thread.activeWorkspace!.path, scope.normalizedPath),
+  );
+}
+
+export function matchesSidebarScope(
+  item: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: string;
+    readonly activeWorkspace?: { readonly path: string } | null | undefined;
+  },
+  scopedProjectKeys: ReadonlySet<string> | null,
+  scopedWorkspaces: ReadonlyArray<SidebarWorkspaceScope>,
+): boolean {
+  const hasScope = scopedProjectKeys !== null || scopedWorkspaces.length > 0;
+  if (!hasScope) return true;
+  return (
+    (scopedProjectKeys !== null &&
+      scopedProjectKeys.has(`${item.environmentId}:${item.projectId}`)) ||
+    threadMatchesWorkspaceScopes(item, scopedWorkspaces)
   );
 }
 
@@ -626,7 +644,6 @@ export function filterSidebarV2VisibleThreads<
   delegatedUnderParent: ReadonlySet<string>,
   scopedWorkspaces: ReadonlyArray<SidebarWorkspaceScope> = [],
 ): T[] {
-  const hasScope = scopedProjectKeys !== null || scopedWorkspaces.length > 0;
   return threads.filter(
     (thread) =>
       thread.archivedAt === null &&
@@ -635,10 +652,7 @@ export function filterSidebarV2VisibleThreads<
         thread.lineage,
         delegatedUnderParent,
       ) &&
-      (!hasScope ||
-        (scopedProjectKeys !== null &&
-          scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)) ||
-        threadMatchesWorkspaceScopes(thread, scopedWorkspaces)),
+      matchesSidebarScope(thread, scopedProjectKeys, scopedWorkspaces),
   );
 }
 

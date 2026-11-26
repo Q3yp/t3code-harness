@@ -1,4 +1,4 @@
-import { type AtMentionCategory } from "@t3tools/client-runtime/composer-model-presets";
+import { type AtMentionCategory } from "@t3tools/shared/composerTrigger";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
@@ -204,7 +204,10 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     props.availableAtCategories !== undefined &&
     props.availableAtCategories.length > 1 &&
     props.onAtCategoryChange !== undefined;
-  const groupedAtItems = props.triggerKind === "path" ? groupAtMenuItems(props.items) : null;
+  const itemGroups =
+    props.triggerKind === "path"
+      ? groupAtMenuItems(props.items)
+      : [{ key: "all", label: "", items: props.items }];
 
   return (
     <Command
@@ -268,27 +271,10 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            {groupedAtItems ? (
-              groupedAtItems.map((group) => (
-                <CommandGroup key={group.key}>
-                  {group.label ? <CommandGroupLabel>{m(group.label)}</CommandGroupLabel> : null}
-                  {group.items.map((item) => (
-                    <ComposerCommandMenuItem
-                      key={item.id}
-                      optionId={composerSuggestionOptionId(props.listId, item.id)}
-                      item={item}
-                      triggerKind={props.triggerKind}
-                      resolvedTheme={props.resolvedTheme}
-                      isActive={props.activeItemId === item.id}
-                      onHighlight={props.onHighlightedItemChange}
-                      onSelect={props.onSelect}
-                    />
-                  ))}
-                </CommandGroup>
-              ))
-            ) : (
-              <CommandGroup>
-                {props.items.map((item) => (
+            {itemGroups.map((group) => (
+              <CommandGroup key={group.key}>
+                {group.label ? <CommandGroupLabel>{m(group.label)}</CommandGroupLabel> : null}
+                {group.items.map((item) => (
                   <ComposerCommandMenuItem
                     key={item.id}
                     optionId={composerSuggestionOptionId(props.listId, item.id)}
@@ -301,7 +287,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   />
                 ))}
               </CommandGroup>
-            )}
+            ))}
           </CommandList>
         ) : (
           <div className="px-5 pt-3.5 pb-7">

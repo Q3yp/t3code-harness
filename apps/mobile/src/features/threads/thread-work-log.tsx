@@ -17,14 +17,9 @@ import {
   hasQuestionAnswer,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
-  applyLiveThinkingTimer,
-  createInitialLiveThinkingDisplay,
-  isLiveThinkingBlockReady,
-  liveThinkingBlocks,
-  liveThinkingBlockSlotCount,
-  planLiveThinkingTimer,
-  reconcileLiveThinkingDisplay,
-} from "@t3tools/client-runtime/work-log/presentation";
+  createLiveThinkingController,
+  LIVE_THINKING_CLEAR_MS,
+} from "@t3tools/client-runtime/work-log/live-thinking";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Image } from "expo-image";
@@ -35,12 +30,12 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import {
   useEffect,
-  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -1483,54 +1478,36 @@ function MobileLiveThinkingStream(props: {
 }) {
   const reduceMotion = useReduceMotionEnabled();
   const appActive = useAppActive();
-  const blocks = useMemo(
-    () => liveThinkingBlocks(props.text, { maxVisualWidth: 56 }),
-    [props.text],
-  );
-  const latestBlock = blocks.at(-1);
-  const latestBlockKey = latestBlock ? `${props.scopeKey}:${latestBlock.key}` : "";
   const containerOpacity = useAnimatedValue(1);
-  const shownAtRef = useRef<{ blockKey: string; time: number } | null>(null);
-  const latestBlockSeenRef = useRef<{ blockKey: string; time: number } | null>(null);
-  const clearingStartedAtRef = useRef<{ blockKey: string; time: number } | null>(null);
+  const [controller] = useState(() =>
+    createLiveThinkingController({
+      maxVisualWidth: 56,
+      initial: {
+        scopeKey: props.scopeKey,
+        text: props.text,
+        active: props.active,
+        reducedMotion: reduceMotion,
+        paused: !appActive,
+      },
+    }),
+  );
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 
-  const targetInput = {
-    scopeKey: props.scopeKey,
-    blockKey: latestBlockKey,
-    block: latestBlock,
-    blockCount: blocks.length,
-    active: props.active,
-    reducedMotion: reduceMotion,
-  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes streaming props and foreground state into the external live-thinking timer controller
+  useEffect(() => {
+    controller.update({
+      scopeKey: props.scopeKey,
+      text: props.text,
+      active: props.active,
+      reducedMotion: reduceMotion,
+      paused: !appActive,
+    });
+  }, [controller, props.scopeKey, props.text, props.active, reduceMotion, appActive]);
 
-  const [display, setDisplay] = useState(() => createInitialLiveThinkingDisplay(targetInput));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cleans up active reveal/clear timers on unmount
+  useEffect(() => () => controller.dispose(), [controller]);
 
-  const readLatestTarget = useEffectEvent(() => ({
-    scopeKey: props.scopeKey,
-    blockKey: latestBlockKey,
-    block: latestBlock,
-    active: props.active,
-  }));
-
-  const reconciled = reconcileLiveThinkingDisplay(display, targetInput);
-  if (reconciled !== display) {
-    setDisplay(reconciled);
-  }
-
-  const totalSlots = reconciled ? liveThinkingBlockSlotCount(reconciled.block) : 0;
-  const displayScopeKey = reconciled?.scopeKey ?? "";
-  const displayBlockKey = reconciled?.blockKey ?? "";
-  const displayPhase = reconciled?.phase ?? null;
-  const displayRevealedCount = reconciled?.revealedCount ?? 0;
-  const hasUnrevealedSlots = reconciled !== null && reconciled.revealedCount < totalSlots;
-  const pendingBlockKey =
-    reconciled !== null && reconciled.phase === "showing" && reconciled.blockKey !== latestBlockKey
-      ? latestBlockKey
-      : "";
-  const pendingBlockReady =
-    pendingBlockKey !== "" && latestBlock !== undefined
-      ? isLiveThinkingBlockReady(latestBlock)
-      : true;
+  const displayPhase = snapshot?.phase ?? null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives imperative native opacity clear transition between replaced blocks
   useEffect(() => {
@@ -1541,7 +1518,7 @@ function MobileLiveThinkingStream(props: {
     if (displayPhase === "clearing") {
       const fade = NativeAnimated.timing(containerOpacity, {
         toValue: 0,
-        duration: 150,
+        duration: LIVE_THINKING_CLEAR_MS,
         useNativeDriver: true,
       });
       fade.start();
@@ -1550,121 +1527,25 @@ function MobileLiveThinkingStream(props: {
     containerOpacity.setValue(1);
   }, [displayPhase, containerOpacity, reduceMotion]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives timed line-by-line reveal and block replacement
-  useEffect(() => {
-    if (!displayScopeKey || !displayBlockKey || !displayPhase || reduceMotion || !appActive) {
-      return;
-    }
-    const now = Date.now();
-    if (shownAtRef.current?.blockKey !== displayBlockKey) {
-      shownAtRef.current = { blockKey: displayBlockKey, time: now };
-    }
-    if (pendingBlockKey) {
-      if (latestBlockSeenRef.current?.blockKey !== pendingBlockKey) {
-        latestBlockSeenRef.current = { blockKey: pendingBlockKey, time: now };
-      }
-    } else {
-      latestBlockSeenRef.current = null;
-    }
-    if (displayPhase === "clearing") {
-      if (clearingStartedAtRef.current?.blockKey !== displayBlockKey) {
-        clearingStartedAtRef.current = { blockKey: displayBlockKey, time: now };
-      }
-    } else {
-      clearingStartedAtRef.current = null;
-    }
-    const plan = planLiveThinkingTimer(
-      {
-        blockKey: displayBlockKey,
-        phase: displayPhase,
-        hasUnrevealedSlots,
-      },
-      {
-        latestBlockKey: pendingBlockKey || displayBlockKey,
-        latestBlockReady: pendingBlockReady,
-        active: props.active,
-        elapsedSinceShownMs: now - shownAtRef.current.time,
-        elapsedSinceLatestBlockMs: latestBlockSeenRef.current
-          ? now - latestBlockSeenRef.current.time
-          : 0,
-        elapsedSinceClearingMs: clearingStartedAtRef.current
-          ? now - clearingStartedAtRef.current.time
-          : 0,
-      },
-    );
-    if (!plan) return;
-    const timer = setTimeout(() => {
-      if (plan.kind === "commit-cleared") {
-        const target = readLatestTarget();
-        if (target.scopeKey !== displayScopeKey) return;
-        shownAtRef.current = target.block ? { blockKey: target.blockKey, time: Date.now() } : null;
-        clearingStartedAtRef.current = null;
-        setDisplay((current) =>
-          current && current.scopeKey !== displayScopeKey
-            ? current
-            : applyLiveThinkingTimer(current, plan.kind, target),
-        );
-        return;
-      }
-      if (plan.kind === "begin-clear") {
-        clearingStartedAtRef.current = { blockKey: displayBlockKey, time: Date.now() };
-        setDisplay((current) =>
-          current && current.scopeKey === displayScopeKey
-            ? applyLiveThinkingTimer(current, plan.kind)
-            : current,
-        );
-        return;
-      }
-      setDisplay((current) =>
-        current &&
-        current.scopeKey === displayScopeKey &&
-        current.revealedCount === displayRevealedCount
-          ? applyLiveThinkingTimer(current, plan.kind)
-          : current,
-      );
-    }, plan.delayMs);
-    return () => clearTimeout(timer);
-  }, [
-    displayScopeKey,
-    displayBlockKey,
-    displayPhase,
-    displayRevealedCount,
-    hasUnrevealedSlots,
-    pendingBlockKey,
-    pendingBlockReady,
-    props.active,
-    reduceMotion,
-    appActive,
-  ]);
-
-  if (!reconciled) return null;
-  const hasHeading = reconciled.block.heading !== null;
-  const showHeading = hasHeading && reconciled.revealedCount > 0;
-  const visibleBodyLineCount = Math.max(0, reconciled.revealedCount - (hasHeading ? 1 : 0));
-  const visibleBodyLines = reconciled.block.lines.slice(0, visibleBodyLineCount);
-  const isSettled =
-    !props.active &&
-    reconciled.phase === "showing" &&
-    reconciled.blockKey === latestBlockKey &&
-    reconciled.revealedCount >= totalSlots;
+  if (!snapshot) return null;
 
   return (
     <View
-      style={{ ...(isSettled ? { maxHeight: 96 } : { height: 96 }), overflow: "hidden" }}
+      style={{ ...(snapshot.isSettled ? { maxHeight: 96 } : { height: 96 }), overflow: "hidden" }}
       className="min-w-0 flex-1 py-0.5"
     >
-      <NativeAnimated.View key={reconciled.blockKey} style={{ opacity: containerOpacity, gap: 2 }}>
-        {showHeading && reconciled.block.heading ? (
+      <NativeAnimated.View key={snapshot.blockKey} style={{ opacity: containerOpacity, gap: 2 }}>
+        {snapshot.showHeading && snapshot.heading ? (
           <MobileLiveThinkingLine
-            key={`${reconciled.blockKey}:heading`}
-            text={reconciled.block.heading}
+            key={`${snapshot.blockKey}:heading`}
+            text={snapshot.heading}
             heading
             reduceMotion={reduceMotion}
           />
         ) : null}
-        {visibleBodyLines.map((line) => (
+        {snapshot.visibleLines.map((line) => (
           <MobileLiveThinkingLine
-            key={`${reconciled.blockKey}:${line.id}`}
+            key={`${snapshot.blockKey}:${line.id}`}
             text={line.text}
             reduceMotion={reduceMotion}
           />
@@ -1690,7 +1571,9 @@ export function ThreadWorkGroupToggle(props: {
   readonly hasFailure: boolean;
   readonly shimmer: boolean;
   readonly thought?: string | undefined;
-  readonly thoughtStream?: { readonly id: string; readonly text: string } | undefined;
+  readonly thoughtStream?:
+    | { readonly id: string; readonly text: string; readonly active: boolean }
+    | undefined;
   readonly trailing?: ReactNode;
   readonly onToggle: () => void;
 }) {
@@ -1706,13 +1589,19 @@ export function ThreadWorkGroupToggle(props: {
       : toolGroupSummarySymbolName(props.summaryKind));
 
   const streamBelowToggle = props.thoughtStream !== undefined && props.summaryKind === "reasoning";
-  const thoughtScopeKey = props.thoughtStream
-    ? `${props.environmentId}:${props.threadId}:${props.thoughtStream.id}`
-    : "";
+  const thoughtActive =
+    props.shimmer && (streamBelowToggle || props.thoughtStream?.active === true);
+  const thinkingStream = props.thoughtStream ? (
+    <MobileLiveThinkingStream
+      scopeKey={`${props.environmentId}:${props.threadId}:${props.thoughtStream.id}`}
+      text={props.thoughtStream.text}
+      active={thoughtActive}
+    />
+  ) : null;
 
   return (
     <WorkLogBlock layout="group-header">
-      {props.thoughtStream && !streamBelowToggle ? (
+      {thinkingStream && !streamBelowToggle ? (
         <Pressable
           accessible={false}
           onPress={props.onToggle}
@@ -1722,18 +1611,11 @@ export function ThreadWorkGroupToggle(props: {
             <WorkLogIconSlot>
               <WorkLogIcon icon="brain" color={props.iconSubtleColor} />
             </WorkLogIconSlot>
-            <WorkLogLabel>{gt("Thought")}</WorkLogLabel>
+            <WorkLogLabel>{thoughtActive ? gt("Thinking") : gt("Thought")}</WorkLogLabel>
           </View>
-          <View className="ml-7">
-            <MobileLiveThinkingStream
-              key={thoughtScopeKey}
-              scopeKey={thoughtScopeKey}
-              text={props.thoughtStream.text}
-              active={false}
-            />
-          </View>
+          <View className="ml-7">{thinkingStream}</View>
         </Pressable>
-      ) : !props.thoughtStream && props.thought ? (
+      ) : !thinkingStream && props.thought ? (
         <Pressable
           accessible={false}
           onPress={props.onToggle}
@@ -1809,18 +1691,13 @@ export function ThreadWorkGroupToggle(props: {
         </View>
         {props.trailing}
       </View>
-      {props.thoughtStream && streamBelowToggle ? (
+      {thinkingStream && streamBelowToggle ? (
         <Pressable
           accessible={false}
           onPress={props.onToggle}
           className="ml-7 rounded-md px-0.5 active:bg-subtle"
         >
-          <MobileLiveThinkingStream
-            key={thoughtScopeKey}
-            scopeKey={thoughtScopeKey}
-            text={props.thoughtStream.text}
-            active={props.shimmer}
-          />
+          {thinkingStream}
         </Pressable>
       ) : null}
     </WorkLogBlock>

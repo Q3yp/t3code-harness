@@ -17,6 +17,12 @@ import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
+  activeWorkspacePathChanged,
+  buildServerRecordedTurnItem,
+  buildWorkspaceHandoffTurnItem,
+  type ServerTurnItemRecordCommand,
+} from "./ForkTurnItemEvents.ts";
+import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
   threadPullRequestKeysEqual,
@@ -3058,6 +3064,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const executionCwd =
         storedCheckpointScope !== undefined &&
+        projection.thread.activeWorkspace == null &&
         storedCheckpointScope.cwd === projection.thread.worktreePath
           ? storedCheckpointScope.cwd
           : yield* runtimePolicy
@@ -5704,34 +5711,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "thread.metadata.update" &&
       command.activeWorkspace !== undefined &&
-      (command.activeWorkspace?.path ?? null) !== (thread.activeWorkspace?.path ?? null)
+      activeWorkspacePathChanged(thread.activeWorkspace, command.activeWorkspace)
     ) {
       const running = yield* projectionStore
         .getRunningTurnContext(command.threadId)
         .pipe(mapDispatchError(command));
       const ordinal = yield* nextTurnItemOrdinal({ thread: updatedThread });
-      const activeRun = running.run;
-      const fromWorkspace = thread.activeWorkspace ?? null;
-      const toWorkspace = command.activeWorkspace;
-      const handoffTurnItem: OrchestrationV2TurnItem = {
-        id: TurnItemId.make(`turn-item:workspace-handoff:${command.commandId}`),
-        threadId: command.threadId,
-        runId: activeRun?.id ?? null,
-        nodeId: activeRun?.rootNodeId ?? null,
-        providerThreadId: activeRun?.providerThreadId ?? running.providerThread?.id ?? null,
-        providerTurnId: running.providerTurn?.id ?? null,
-        nativeItemRef: null,
-        parentItemId: null,
+      const { turnItem: handoffTurnItem, providerInstanceId } = buildWorkspaceHandoffTurnItem({
+        commandId: command.commandId,
+        thread: updatedThread,
+        running,
         ordinal,
-        status: "completed",
-        title: toWorkspace === null ? "Workspace cleared" : `Workspace: ${toWorkspace.name}`,
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
-        type: "workspace_handoff",
-        fromWorkspace,
-        toWorkspace,
-      };
+        fromWorkspace: thread.activeWorkspace ?? null,
+        toWorkspace: command.activeWorkspace,
+        now,
+      });
       yield* emit(
         events,
         command,
@@ -5740,7 +5734,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         ...(handoffTurnItem.runId === null ? {} : { runId: handoffTurnItem.runId }),
         ...(handoffTurnItem.nodeId === null ? {} : { nodeId: handoffTurnItem.nodeId }),
-        providerInstanceId: activeRun?.providerInstanceId ?? updatedThread.providerInstanceId,
+        providerInstanceId,
         occurredAt: now,
         payload: handoffTurnItem,
       });
@@ -11279,12 +11273,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchServerTurnItemRecord = Effect.fn("orchestrationV2.dispatch.serverTurnItemRecord")(
     function* (
-      command: Extract<
-        OrchestrationV2InternalCommand,
-        | { readonly type: "html_render.record" }
-        | { readonly type: "sent_message.record" }
-        | { readonly type: "preview_recording.record" }
-      >,
+      command: ServerTurnItemRecordCommand,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     ) {
       const thread = yield* projectionStore.getThread(command.threadId).pipe(
@@ -11308,53 +11297,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      const runId = command.runId ?? running.run?.id ?? null;
-      const nodeId =
-        command.nodeId ?? (runId === running.run?.id ? (running.run?.rootNodeId ?? null) : null);
       const ordinal = yield* nextTurnItemOrdinal({ thread });
       const now = yield* DateTime.now;
-      const base = {
-        id: command.turnItemId,
-        threadId: command.threadId,
-        runId,
-        nodeId,
-        providerThreadId:
-          runId !== null && running.run?.id === runId
-            ? (running.run.providerThreadId ?? running.providerThread?.id ?? null)
-            : null,
-        providerTurnId:
-          runId !== null && running.run?.id === runId ? (running.providerTurn?.id ?? null) : null,
-        nativeItemRef: null,
-        parentItemId: null,
+      const { turnItem, runId, nodeId, providerInstanceId } = buildServerRecordedTurnItem({
+        command,
+        thread,
+        running,
         ordinal,
-        status: "completed" as const,
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
-      };
-      const turnItem: OrchestrationV2TurnItem =
-        command.type === "html_render.record"
-          ? {
-              ...base,
-              type: "html_render",
-              title: command.htmlRender.title,
-              htmlRender: command.htmlRender,
-            }
-          : command.type === "sent_message.record"
-            ? {
-                ...base,
-                type: "sent_message",
-                title: null,
-                text: command.text,
-              }
-            : {
-                ...base,
-                type: "preview_recording",
-                title: null,
-                attachmentId: command.attachmentId,
-                mimeType: command.mimeType,
-                sizeBytes: command.sizeBytes,
-              };
+        now,
+      });
       yield* emit(
         events,
         command,
@@ -11363,10 +11314,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         ...(runId === null ? {} : { runId }),
         ...(nodeId === null ? {} : { nodeId }),
-        providerInstanceId:
-          runId !== null && running.run?.id === runId
-            ? running.run.providerInstanceId
-            : thread.providerInstanceId,
+        providerInstanceId,
         occurredAt: now,
         payload: turnItem,
       });

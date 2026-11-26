@@ -1,3 +1,4 @@
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import {
@@ -20,6 +21,7 @@ import * as Semaphore from "effect/Semaphore";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 import * as ServerConfig from "../config.ts";
+import { resolveRealPathOrLexical, workspacePathsEqual } from "./workspacePathUtils.ts";
 
 const FRONTMATTER_REGEX = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const isAgentWorkspaceError = Schema.is(AgentWorkspaceError);
@@ -62,15 +64,6 @@ export class AgentWorkspaceService extends Context.Service<
 function formatErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
-}
-
-function expandHome(inputPath: string, home: string, path: Path.Path): string {
-  const trimmed = inputPath.trim();
-  if (trimmed === "~") return home;
-  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-    return path.join(home, trimmed.slice(2));
-  }
-  return trimmed;
 }
 
 function formatWorkspaceAgentsMarkdown(
@@ -181,13 +174,12 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
-  const platform = yield* HostProcess.Platform;
   const mutationLock = yield* Semaphore.make(1);
 
   const registryPath = path.join(config.stateDir, "workspaces.json");
 
   const canonicalizeExistingFolder = Effect.fnUntraced(function* (inputPath: string) {
-    const expanded = expandHome(inputPath, home, path);
+    const expanded = expandHomePath(inputPath.trim(), home);
     if (!path.isAbsolute(expanded)) {
       return yield* new AgentWorkspaceError({
         code: "invalid_path",
@@ -308,23 +300,28 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const readLiveCatalogFromEntries = Effect.fn("AgentWorkspaceService.readLiveCatalogFromEntries")(
+    function* (entries: ReadonlyArray<string>) {
+      const workspaces: Array<LiveAgentWorkspace> = [];
+      const errors: Array<string> = [];
+      for (const entryPath of entries) {
+        const outcome = yield* Effect.result(readWorkspaceFolder(entryPath));
+        if (outcome._tag === "Failure") {
+          errors.push(outcome.failure.message);
+          continue;
+        }
+        if (workspaces.some((item) => item.workspace.name === outcome.success.workspace.name)) {
+          errors.push(`Duplicate workspace name: ${outcome.success.workspace.name}`);
+          continue;
+        }
+        workspaces.push(outcome.success);
+      }
+      return { workspaces, errors };
+    },
+  );
+
   const readLiveCatalog = Effect.fn("AgentWorkspaceService.readLiveCatalog")(function* () {
-    const entries = yield* readRegistryPaths();
-    const workspaces: Array<LiveAgentWorkspace> = [];
-    const errors: Array<string> = [];
-    for (const entryPath of entries) {
-      const outcome = yield* Effect.result(readWorkspaceFolder(entryPath));
-      if (outcome._tag === "Failure") {
-        errors.push(outcome.failure.message);
-        continue;
-      }
-      if (workspaces.some((item) => item.workspace.name === outcome.success.workspace.name)) {
-        errors.push(`Duplicate workspace name: ${outcome.success.workspace.name}`);
-        continue;
-      }
-      workspaces.push(outcome.success);
-    }
-    return { workspaces, errors };
+    return yield* readLiveCatalogFromEntries(yield* readRegistryPaths());
   });
 
   const list: AgentWorkspaceService["Service"]["list"] = Effect.fn("AgentWorkspaceService.list")(
@@ -357,8 +354,7 @@ const make = Effect.gen(function* () {
     return selected;
   });
 
-  const pathsMatch = (left: string, right: string) =>
-    platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+  const pathsMatch = (left: string, right: string) => workspacePathsEqual(left, right, path);
 
   const register: AgentWorkspaceService["Service"]["register"] = Effect.fn(
     "AgentWorkspaceService.register",
@@ -368,26 +364,31 @@ const make = Effect.gen(function* () {
         const live = yield* readWorkspaceFolder(inputPath);
         const canonicalPath = live.workspace.path;
         const entries = yield* readRegistryPaths();
+        const existingCatalog = yield* readLiveCatalogFromEntries(entries);
 
-        for (const existingPath of entries) {
-          if (pathsMatch(existingPath, canonicalPath)) continue;
-          const existing = yield* Effect.result(readWorkspaceFolder(existingPath));
-          if (
-            existing._tag === "Success" &&
-            existing.success.workspace.name === live.workspace.name
-          ) {
-            return yield* new AgentWorkspaceError({
-              code: "duplicate_name",
-              message: `Workspace name already registered: ${live.workspace.name}`,
-            });
-          }
+        const duplicate = existingCatalog.workspaces.find(
+          (item) =>
+            !pathsMatch(item.workspace.path, canonicalPath) &&
+            item.workspace.name === live.workspace.name,
+        );
+        if (duplicate !== undefined) {
+          return yield* new AgentWorkspaceError({
+            code: "duplicate_name",
+            message: `Workspace name already registered: ${live.workspace.name}`,
+          });
         }
 
-        if (!entries.some((entry) => pathsMatch(entry, canonicalPath))) {
+        const alreadyRegistered = entries.some((entry) => pathsMatch(entry, canonicalPath));
+        if (!alreadyRegistered) {
           yield* writeRegistryPaths([...entries, canonicalPath]);
         }
 
-        const catalog = yield* list();
+        const catalog: AgentWorkspaceCatalog = {
+          workspaces: alreadyRegistered
+            ? existingCatalog.workspaces.map((item) => item.workspace)
+            : [...existingCatalog.workspaces.map((item) => item.workspace), live.workspace],
+          errors: existingCatalog.errors,
+        };
         return { workspace: live.workspace, catalog };
       }),
     );
@@ -398,7 +399,7 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     return yield* mutationLock.withPermits(1)(
       Effect.gen(function* () {
-        const expanded = expandHome(input.path, home, path);
+        const expanded = expandHomePath(input.path.trim(), home);
         if (!path.isAbsolute(expanded)) {
           return yield* new AgentWorkspaceError({
             code: "invalid_path",
@@ -441,14 +442,12 @@ const make = Effect.gen(function* () {
         }
 
         const entries = yield* readRegistryPaths();
-        for (const existingPath of entries) {
-          const existing = yield* Effect.result(readWorkspaceFolder(existingPath));
-          if (existing._tag === "Success" && existing.success.workspace.name === input.name) {
-            return yield* new AgentWorkspaceError({
-              code: "duplicate_name",
-              message: `Workspace name already registered: ${input.name}`,
-            });
-          }
+        const existingCatalog = yield* readLiveCatalogFromEntries(entries);
+        if (existingCatalog.workspaces.some((item) => item.workspace.name === input.name)) {
+          return yield* new AgentWorkspaceError({
+            code: "duplicate_name",
+            message: `Workspace name already registered: ${input.name}`,
+          });
         }
 
         if (!folderExists) {
@@ -478,11 +477,20 @@ const make = Effect.gen(function* () {
         );
 
         const live = yield* parseWorkspaceAgentsMarkdown(source, markdown, canonicalPath);
-        if (!entries.some((entry) => pathsMatch(entry, canonicalPath))) {
+        const alreadyRegistered = entries.some((entry) => pathsMatch(entry, canonicalPath));
+        if (!alreadyRegistered) {
           yield* writeRegistryPaths([...entries, canonicalPath]);
         }
 
-        const catalog = yield* list();
+        const catalog: AgentWorkspaceCatalog = alreadyRegistered
+          ? yield* list()
+          : {
+              workspaces: [
+                ...existingCatalog.workspaces.map((item) => item.workspace),
+                live.workspace,
+              ],
+              errors: existingCatalog.errors,
+            };
         return { workspace: live.workspace, source: live.source, catalog };
       }),
     );
@@ -493,7 +501,7 @@ const make = Effect.gen(function* () {
   )(function* (inputPath) {
     return yield* mutationLock.withPermits(1)(
       Effect.gen(function* () {
-        const expanded = expandHome(inputPath, home, path);
+        const expanded = expandHomePath(inputPath.trim(), home);
         if (!path.isAbsolute(expanded)) {
           return yield* new AgentWorkspaceError({
             code: "invalid_path",
@@ -501,9 +509,7 @@ const make = Effect.gen(function* () {
           });
         }
         const resolved = path.resolve(expanded);
-        const canonical = yield* fileSystem
-          .realPath(resolved)
-          .pipe(Effect.orElseSucceed(() => resolved));
+        const canonical = yield* resolveRealPathOrLexical(fileSystem, path, resolved);
         const entries = yield* readRegistryPaths();
         const matchIndex = entries.findIndex(
           (entry) =>

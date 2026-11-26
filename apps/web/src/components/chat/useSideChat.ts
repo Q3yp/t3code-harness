@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { sideChatDefaultTitle } from "@t3tools/shared/composerTrigger";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import type {
@@ -79,8 +80,7 @@ export function useSideChat(input: {
       input: {
         sourceThreadId: threadRef.threadId,
         targetThreadId,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
-        title: isDream ? "Dream" : "Side chat",
+        title: sideChatDefaultTitle(kind),
         ...(isDream ? { sideChatKind: "dream" as const } : {}),
       },
     });

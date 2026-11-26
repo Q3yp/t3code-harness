@@ -1,4 +1,5 @@
 import { CommandId, ProjectId } from "@t3tools/contracts";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -13,6 +14,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { normalizeWorkspacePathKey, resolveRealPathOrLexical } from "./workspacePathUtils.ts";
 
 const MASTER_DEFAULT_DIR_NAME = "master";
 
@@ -38,15 +40,6 @@ export class MasterAssistantError extends Schema.TaggedError<MasterAssistantErro
 
 const masterFolderRoot = (baseDir: string, path: Path.Path) =>
   path.resolve(baseDir, MASTER_DEFAULT_DIR_NAME);
-
-function expandHome(inputPath: string, home: string, path: Path.Path): string {
-  const trimmed = inputPath.trim();
-  if (trimmed === "~") return home;
-  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-    return path.join(home, trimmed.slice(2));
-  }
-  return trimmed;
-}
 
 const DEFAULT_MASTER_FILES: ReadonlyArray<{
   readonly relativePath: string;
@@ -136,7 +129,6 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
-  const platform = yield* HostProcess.Platform;
   const random = yield* SecureRandom.SecureRandom;
   const projectStore = Option.getOrUndefined(
     yield* Effect.serviceOption(ProjectStore.ProjectStoreV2),
@@ -145,10 +137,7 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
     yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
   );
 
-  const normalizeKey = (target: string) => {
-    const resolved = path.resolve(target);
-    return platform === "win32" ? resolved.toLowerCase() : resolved;
-  };
+  const normalizeKey = (target: string) => normalizeWorkspacePathKey(target, path);
 
   const resolveConfiguredRoot: Effect.Effect<string> = Effect.gen(function* () {
     const configured =
@@ -159,7 +148,7 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
             Effect.orElseSucceed(() => ""),
           );
     if (configured.length > 0) {
-      const expanded = expandHome(configured, home, path);
+      const expanded = expandHomePath(configured, home);
       if (path.isAbsolute(expanded)) {
         return path.resolve(expanded);
       }
@@ -168,14 +157,19 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
     return masterFolderRoot(config.baseDir, path);
   });
 
+  const hasActiveProjectAtRoot = (target: string) =>
+    projectStore !== undefined
+      ? projectStore.findActiveByWorkspaceRoot(target).pipe(Effect.map(Option.isSome))
+      : projects !== undefined
+        ? projects.getByWorkspaceRoot(target).pipe(Effect.map(Option.isSome))
+        : Effect.succeed(false);
+
   const canonicalRoot = (root: string) =>
     fileSystem.realPath(root).pipe(
       Effect.flatMap((target) =>
-        target === root || projects === undefined
+        target === root
           ? Effect.succeed(root)
-          : projects
-              .getByWorkspaceRoot(target)
-              .pipe(Effect.map((project) => (Option.isSome(project) ? target : root))),
+          : hasActiveProjectAtRoot(target).pipe(Effect.map((exists) => (exists ? target : root))),
       ),
       Effect.orElseSucceed(() => root),
     );
@@ -252,10 +246,8 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
   )(function* (folderPath) {
     const root = yield* masterRoot;
     if (normalizeKey(folderPath) === normalizeKey(root)) return true;
-    const realCandidate = yield* fileSystem
-      .realPath(path.resolve(folderPath))
-      .pipe(Effect.orElseSucceed(() => path.resolve(folderPath)));
-    const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+    const realCandidate = yield* resolveRealPathOrLexical(fileSystem, path, folderPath);
+    const realRoot = yield* resolveRealPathOrLexical(fileSystem, path, root);
     return normalizeKey(realCandidate) === normalizeKey(realRoot);
   });
 

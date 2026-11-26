@@ -165,7 +165,7 @@ export function ModelPresetsSettings({
           />
         ) : (
           presets.map((preset) => {
-            const display = describeModelPreset(preset, entries, providers);
+            const display = describeModelPreset(preset, entries);
             return (
               <SettingsRow
                 key={preset.name.toLowerCase()}

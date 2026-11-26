@@ -4,10 +4,12 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { ThreadActiveWorkspace } from "@t3tools/contracts";
 
 import {
   composerDraftHasUserContent,
   type DraftId,
+  type DraftThreadEnvMode,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
@@ -18,7 +20,14 @@ import { seedDraftModelSelection } from "./seedDraftModelSelection";
  * empty draft, which the caller should leave alone and open the project's own draft instead:
  * moving it would replace that draft and strand browser tabs on it.
  */
-export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject): boolean {
+export function moveDraftToProject(
+  draftId: DraftId,
+  project: EnvironmentProject,
+  options?: {
+    readonly activeWorkspace?: ThreadActiveWorkspace | null;
+    readonly envMode?: DraftThreadEnvMode;
+  },
+): boolean {
   const store = useComposerDraftStore.getState();
   const session = store.getDraftSession(draftId);
   if (
@@ -36,6 +45,7 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     ),
     projectRef,
     draftId,
+    options,
   );
   seedDraftModelSelection(draftId, projectRef);
   return true;

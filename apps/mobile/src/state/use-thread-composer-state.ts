@@ -36,6 +36,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
   type ModelSelection,
+  type OrchestrationV2SideChatKind,
   type RuntimeMode,
   type ScopedThreadRef,
   type ThreadId,
@@ -107,8 +108,8 @@ import {
 } from "./use-composer-drafts";
 import {
   isClearComposerCommand,
-  parseDreamCommand,
   parseSideChatCommand,
+  sideChatDefaultTitle,
 } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
@@ -231,7 +232,11 @@ export function useThreadComposerState(input: {
   readonly startSideChat: (
     source: ScopedThreadRef,
     message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    settings: {
+      readonly runtimeMode: RuntimeMode;
+      readonly modelSelection: ModelSelection;
+      readonly sideChatKind?: OrchestrationV2SideChatKind;
+    },
   ) => Promise<boolean>;
 }) {
   const {
@@ -536,14 +541,13 @@ export function useThreadComposerState(input: {
       return;
     }
     // A queued message stays in its thread, so saving `/side` or `/dream` would send it to main.
-    if (parseSideChatCommand(text) || parseDreamCommand(text)) {
+    if (parseSideChatCommand(text)) {
       Dialog.alert(
         m(msg("Queued message not updated")),
         m(
-          msg("A queued message can't move to a side chat. Remove {side} or {btw} to save it.", {
-            side: "/side",
-            btw: "/btw",
-          }),
+          msg(
+            "A queued message can't move to a side chat. Remove /side, /btw, or /dream to save it.",
+          ),
         ),
       );
       return;
@@ -705,22 +709,7 @@ export function useThreadComposerState(input: {
     }
 
     // A redirect's text answers its approval, so `/side` or `/dream` there is that text, not the command.
-    const sideChatCommand =
-      beforeDispatch === undefined
-        ? (() => {
-            const btw = parseSideChatCommand(text);
-            if (btw !== null) return { kind: "btw" as const, prompt: btw.prompt };
-            const dream = parseDreamCommand(text);
-            if (dream !== null) {
-              return {
-                kind: "dream" as const,
-                prompt:
-                  dream.prompt || "Consolidate durable memory and documentation from this session.",
-              };
-            }
-            return null;
-          })()
-        : null;
+    const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(m(msg("Side chat not started")), sideChatUnavailableReason);
@@ -768,7 +757,7 @@ export function useThreadComposerState(input: {
               attachments: prepared.attachments,
               titleSeed:
                 sideChatCommand.kind === "dream"
-                  ? "Dream"
+                  ? sideChatDefaultTitle("dream")
                   : deriveThreadTitleSeed({ text: sideChatCommand.prompt, attachments }, m),
             },
             {

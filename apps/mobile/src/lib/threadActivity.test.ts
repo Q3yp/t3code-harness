@@ -2332,5 +2332,20 @@ it("attaches full thoughtStream only when streamLiveThinking is enabled", () => 
     { toolCallVisibility: "showAll", streamLiveThinking: true, revealedMessageId: null },
   ).find((row) => row.type === "work-toggle");
   expect(on?.thought).toBe("Checking settings");
-  expect(on?.thoughtStream).toEqual({ id: thought.id, text });
+  expect(on?.thoughtStream).toEqual({ id: thought.id, text, active: true });
+
+  const settledThought = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(), 0),
+      projected({ ...thought, status: "completed", streaming: false, completedAt: at }, 1),
+    ]),
+    { runId, status: "running", startedAt: at, completedAt: null },
+    new Set(),
+    new Set(),
+    at,
+    false,
+    cache,
+    { toolCallVisibility: "showAll", streamLiveThinking: true, revealedMessageId: null },
+  ).find((row) => row.type === "work-toggle");
+  expect(settledThought?.thoughtStream).toEqual({ id: thought.id, text, active: false });
 });

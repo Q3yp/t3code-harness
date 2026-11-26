@@ -1,52 +1,4 @@
-import type { ModelPreset } from "@t3tools/contracts/settings";
-
-export type AtMentionCategory = "all" | "preset" | "model" | "thread" | "environment" | "path";
-
-export interface ParsedAtMentionQuery {
-  readonly category: AtMentionCategory;
-  readonly query: string;
-  readonly prefix: string | null;
-}
-
-const AT_CATEGORY_BY_PREFIX: Readonly<Record<string, Exclude<AtMentionCategory, "all">>> = {
-  p: "preset",
-  preset: "preset",
-  presets: "preset",
-  m: "model",
-  model: "model",
-  models: "model",
-  t: "thread",
-  thread: "thread",
-  threads: "thread",
-  e: "environment",
-  env: "environment",
-  machine: "environment",
-  machines: "environment",
-  f: "path",
-  file: "path",
-  files: "path",
-  path: "path",
-};
-
-/**
- * Splits quick-index prefixes like `@p:opus`, `@m:claude`, `@t:auth`, `@f:ws.ts`, `@e:mac`
- * without disturbing model search shortcuts like `@gpt:traex`.
- */
-export function parseAtMentionQuery(rawQuery: string): ParsedAtMentionQuery {
-  const colonIndex = rawQuery.indexOf(":");
-  if (colonIndex > 0) {
-    const candidate = rawQuery.slice(0, colonIndex).toLowerCase();
-    const category = AT_CATEGORY_BY_PREFIX[candidate];
-    if (category !== undefined) {
-      return {
-        category,
-        query: rawQuery.slice(colonIndex + 1),
-        prefix: rawQuery.slice(0, colonIndex + 1),
-      };
-    }
-  }
-  return { category: "all", query: rawQuery, prefix: null };
-}
+import { MODEL_PRESET_NAME_CHAR_CLASS, type ModelPreset } from "@t3tools/contracts/settings";
 
 export function formatModelSwitchPresetToken(name: string): string {
   return `@${name}`;
@@ -106,7 +58,7 @@ export function rankComposerModelPresets<T>(
     .map((entry) => entry.item);
 }
 
-interface LeadingSubagentPresetMatch {
+export interface LeadingSubagentPresetMatch {
   readonly presetName: string;
   readonly source: string;
   readonly start: number;
@@ -114,29 +66,30 @@ interface LeadingSubagentPresetMatch {
   readonly remainder: string;
 }
 
-const LEADING_SUBAGENT_TOKEN_PATTERN = /^([ \t]*)\^([^\s@#^/$:,;()[\]"'`]+)/u;
+const LEADING_SUBAGENT_TOKEN_PATTERN = new RegExp(
+  `^([ \\t]*)\\^(${MODEL_PRESET_NAME_CHAR_CLASS})`,
+  "u",
+);
 
 /**
  * Matches a leading `^<presetName>` at the very start of the prompt.
  * Mid-sentence `^` is intentionally ignored so subagent prompts stay unambiguous.
  */
-function matchLeadingSubagentPreset(
+export function matchLeadingSubagentPresetToken(
   text: string,
-  knownPresetNamesLower: ReadonlySet<string>,
   options: { readonly allowEndOfText?: boolean } = {},
 ): LeadingSubagentPresetMatch | null {
-  if (knownPresetNamesLower.size === 0) return null;
   const match = LEADING_SUBAGENT_TOKEN_PATTERN.exec(text);
   if (!match) return null;
   const leadingSpaces = match[1] ?? "";
   const rawName = match[2] ?? "";
+  if (rawName.length === 0) return null;
   const start = leadingSpaces.length;
   const end = start + 1 + rawName.length;
   const nextChar = text[end];
   const boundaryOk =
     nextChar === undefined ? options.allowEndOfText === true : /\s/u.test(nextChar);
   if (!boundaryOk) return null;
-  if (!knownPresetNamesLower.has(rawName.toLowerCase())) return null;
   return {
     presetName: rawName,
     source: text.slice(start, end),
@@ -153,7 +106,7 @@ interface InlineModelSwitchPresetMatch {
   readonly end: number;
 }
 
-const INLINE_AT_TOKEN_PATTERN = /(^|\s)@([^\s@#^/$:,;()[\]"'`]+)/gu;
+const INLINE_AT_TOKEN_PATTERN = new RegExp(`(^|\\s)@(${MODEL_PRESET_NAME_CHAR_CLASS})`, "gu");
 
 function collectInlineModelSwitchPresets(
   text: string,
@@ -229,8 +182,8 @@ export function resolveComposerPromptModelPresets(
   if (presets.length === 0) return { kind: "none" };
   const known = buildKnownModelPresetNameSet(presets);
 
-  const subagent = matchLeadingSubagentPreset(prompt, known, { allowEndOfText: true });
-  if (subagent !== null) {
+  const subagent = matchLeadingSubagentPresetToken(prompt, { allowEndOfText: true });
+  if (subagent !== null && known.has(subagent.presetName.toLowerCase())) {
     const preset = findModelPresetByName(presets, subagent.presetName);
     if (preset !== undefined) {
       return {

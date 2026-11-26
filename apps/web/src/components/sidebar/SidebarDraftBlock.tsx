@@ -19,8 +19,8 @@ import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import {
+  matchesSidebarScope,
   resolveSidebarRowAccessibility,
-  threadMatchesWorkspaceScopes,
   type SidebarWorkspaceScope,
 } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -242,20 +242,12 @@ export function useSidebarDrafts(
   }
   const routeDraftComposer =
     frozenRoute.routeDraftId === routeDraftId ? frozenRoute.composer : null;
-  const hasScope = scopedProjectKeys !== null || scopedWorkspaces.length > 0;
   const draftIds = useComposerDraftStore(
     useShallow((store) => {
       const listed: [string, DraftSessionState][] = [];
       for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
         if (session.promotedTo != null) continue;
-        if (
-          hasScope &&
-          !(
-            (scopedProjectKeys !== null &&
-              scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) ||
-            threadMatchesWorkspaceScopes(session, scopedWorkspaces)
-          )
-        ) {
+        if (!matchesSidebarScope(session, scopedProjectKeys, scopedWorkspaces)) {
           continue;
         }
         // Composer edits stay frozen while open; terminals come and go live.

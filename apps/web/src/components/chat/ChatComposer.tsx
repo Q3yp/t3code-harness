@@ -1284,7 +1284,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     questionAttachmentTarget,
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
     modelPresets: settings.modelPresets,
-    providers: providerStatuses,
     subagentPresetAvailable,
     activeAtCategory,
   });
