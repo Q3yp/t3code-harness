@@ -23,7 +23,7 @@ allowBuilds:
   node-pty: true
   # Ships N-API prebuilds; its install script only rebuilds from source.
   objc-js: false
-  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.18-16db4c75.tgz": true
+  "react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.19-3757a449.tgz": true
   sharp: true
   utf-8-validate: false
   workerd: false
@@ -291,6 +291,8 @@ patchedDependencies:
   effect@4.1.5: patches/effect@4.1.5.patch
   # Windows ARM64 has no native tsrs build yet; fall back to the installed win32-x64 binary via Prism emulation.
   "@effect/tsgo@0.67.1": patches/@effect__tsgo@0.67.1.patch
+  "@generaltranslation/format@0.1.9": patches/@generaltranslation__format@0.1.9.patch
+  gt-i18n@1.0.40: patches/gt-i18n@1.0.40.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
