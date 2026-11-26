@@ -554,10 +554,12 @@ export interface AcpAdapterV2Flavor {
     readonly readTextFile: (
       request: EffectAcpSchema.ReadTextFileRequest,
       cwd: string | null,
+      policy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
     ) => Effect.Effect<EffectAcpSchema.ReadTextFileResponse, EffectAcpErrors.AcpError>;
     readonly writeTextFile?: (
       request: EffectAcpSchema.WriteTextFileRequest,
       cwd: string | null,
+      policy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
     ) => Effect.Effect<EffectAcpSchema.WriteTextFileResponse, EffectAcpErrors.AcpError>;
   };
   readonly extractPermissionQuestion?: (request: EffectAcpSchema.RequestPermissionRequest) =>
@@ -2956,6 +2958,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
             }),
           ).pipe(Effect.asVoid);
+        const requestedSessionCwd = input.runtimePolicy.cwd ?? process.cwd();
+        const sessionCwd =
+          input.initialNativeThreadId !== undefined &&
+          input.resumeFromSession?.cwd != null &&
+          input.resumeFromSession.cwd !== requestedSessionCwd &&
+          (input.runtimePolicy.agentWorkspaces?.activeWorkspace != null ||
+            (input.runtimePolicy.agentWorkspaces?.workspaces.some(
+              (workspace) => workspace.path === input.resumeFromSession?.cwd,
+            ) ??
+              false))
+            ? input.resumeFromSession.cwd
+            : requestedSessionCwd;
         const makeRuntimeInput = (
           runtimeGeneration: number,
           agentRequests: Set<string>,
@@ -2965,7 +2979,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
         ): AcpAdapterV2RuntimeInput => {
           return {
-            cwd: input.runtimePolicy.cwd ?? process.cwd(),
+            cwd: sessionCwd,
             runtimePolicy: input.runtimePolicy,
             ...(input.runtimePolicy.workspace === undefined
               ? {}
@@ -7523,14 +7537,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (clientFileSystem !== undefined) {
             yield* targetRuntime.handleReadTextFile((request) =>
               clientPolicyContext.pipe(
-                Effect.flatMap(({ policy }) => clientFileSystem.readTextFile(request, policy.cwd)),
+                Effect.flatMap(({ policy }) =>
+                  clientFileSystem.readTextFile(request, policy.cwd, policy),
+                ),
               ),
             );
             const writeTextFile = clientFileSystem.writeTextFile;
             if (writeTextFile !== undefined) {
               yield* targetRuntime.handleWriteTextFile((request) =>
                 clientPolicyContext.pipe(
-                  Effect.flatMap(({ policy }) => writeTextFile(request, policy.cwd)),
+                  Effect.flatMap(({ policy }) => writeTextFile(request, policy.cwd, policy)),
                 ),
               );
             }
@@ -8624,7 +8640,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           driver,
           providerInstanceId: options.instanceId,
           status: "ready",
-          cwd: input.runtimePolicy.cwd ?? process.cwd(),
+          cwd: sessionCwd,
           model: input.modelSelection.model,
           capabilities: {
             ...capabilities,

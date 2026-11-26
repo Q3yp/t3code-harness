@@ -45,7 +45,7 @@ function makeScope(): McpInvocationScope {
 }
 
 it.effect(
-  "activates a workspace with auto-continuation, preserves worktreePath, and clears back",
+  "activates a workspace in-turn with live instructions, preserves worktreePath, and clears back",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -171,24 +171,24 @@ it.effect(
 
         const activated = yield* mcp.activate(scope, {
           name: "video-production",
-          continuationPrompt: "Plan the film brief.",
         });
         assert.equal(activated.name, "video-production");
-        assert.isUndefined(activated.instructions);
-        assert.equal(activated.continuation.status, "scheduled");
+        assert.equal(activated.alreadyActive, false);
+        assert.include(activated.instructions, "Keep each film in its own folder.");
+        assert.include(activated.note, activated.path);
         assert.equal(dispatched.length, 1);
         const activateCmd = dispatched[0];
         assert.isDefined(activateCmd);
         if (activateCmd?.type === "thread.metadata.update") {
           assert.equal(activateCmd.activeWorkspace?.name, "video-production");
           assert.isUndefined(activateCmd.worktreePath);
-          assert.include(activateCmd.continuation?.text ?? "", "Plan the film brief.");
-          assert.include(activateCmd.continuation?.text ?? "", "Keep each film in its own folder.");
+          assert.isUndefined(activateCmd.continuation);
         }
 
         const reloaded = yield* mcp.activate(scope, { name: "video-production" });
-        assert.equal(reloaded.continuation.status, "skipped");
-        assert.include(reloaded.instructions ?? "", "Keep each film in its own folder.");
+        assert.equal(reloaded.alreadyActive, true);
+        assert.include(reloaded.instructions, "Keep each film in its own folder.");
+        assert.equal(dispatched.length, 1);
 
         const listedAfter = yield* mcp.list(scope);
         assert.equal(listedAfter.activeWorkspace?.name, "video-production");
@@ -196,6 +196,12 @@ it.effect(
         const cleared = yield* mcp.clear(scope, {});
         assert.equal(cleared.clearedWorkspace?.name, "video-production");
         assert.equal(cleared.restoredCwd, worktreeRoot);
+        assert.include(cleared.note, worktreeRoot);
+        const clearCmd = dispatched[1];
+        if (clearCmd?.type === "thread.metadata.update") {
+          assert.isNull(clearCmd.activeWorkspace);
+          assert.isUndefined(clearCmd.continuation);
+        }
         assert.isNull((yield* mcp.list(scope)).activeWorkspace);
 
         const createdPath = path.join(root, "writing-workspace");
@@ -211,10 +217,10 @@ it.effect(
 
         const activatedCreated = yield* mcp.activate(scope, {
           name: "writing",
-          continuationPrompt: "Draft chapter 1.",
         });
         assert.equal(activatedCreated.name, "writing");
-        assert.equal(activatedCreated.continuation.status, "scheduled");
+        assert.equal(activatedCreated.alreadyActive, false);
+        assert.include(activatedCreated.instructions, "Follow prose-craft.md.");
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -1,7 +1,6 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { WorktreeMcpContinuationStatus } from "./worktreeMcp.ts";
 
 /** Lowercase words separated by hyphens, per the Agent Workspaces specification. */
 export const AGENT_WORKSPACE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -101,12 +100,6 @@ export const AgentWorkspaceMcpActivateInput = Schema.Struct({
   name: TrimmedNonEmptyString.annotate({
     description: "Workspace name from the catalog.",
   }),
-  continuationPrompt: Schema.optional(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
-      description:
-        "Work to continue in the workspace next turn. Defaults to continuing the user's request.",
-    }),
-  ),
 });
 export type AgentWorkspaceMcpActivateInput = typeof AgentWorkspaceMcpActivateInput.Type;
 
@@ -115,25 +108,18 @@ export const AgentWorkspaceMcpActivateResult = Schema.Struct({
   description: TrimmedNonEmptyString,
   path: TrimmedNonEmptyString,
   source: TrimmedNonEmptyString,
-  instructions: Schema.optional(Schema.String),
-  continuation: WorktreeMcpContinuationStatus,
+  instructions: Schema.String,
+  alreadyActive: Schema.Boolean,
   note: Schema.String,
 });
 export type AgentWorkspaceMcpActivateResult = typeof AgentWorkspaceMcpActivateResult.Type;
 
-export const AgentWorkspaceMcpClearInput = Schema.Struct({
-  continuationPrompt: Schema.optional(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(120_000)).annotate({
-      description: "Optional work to continue after restoring the thread's original working root.",
-    }),
-  ),
-});
+export const AgentWorkspaceMcpClearInput = Schema.Struct({});
 export type AgentWorkspaceMcpClearInput = typeof AgentWorkspaceMcpClearInput.Type;
 
 export const AgentWorkspaceMcpClearResult = Schema.Struct({
   clearedWorkspace: Schema.NullOr(ThreadActiveWorkspace),
   restoredCwd: TrimmedNonEmptyString,
-  continuation: WorktreeMcpContinuationStatus,
   note: Schema.String,
 });
 export type AgentWorkspaceMcpClearResult = typeof AgentWorkspaceMcpClearResult.Type;

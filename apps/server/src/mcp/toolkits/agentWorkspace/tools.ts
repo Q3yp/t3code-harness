@@ -2,7 +2,6 @@ import {
   AgentWorkspaceCreateResult,
   AgentWorkspaceMcpActivateInput,
   AgentWorkspaceMcpActivateResult,
-  AgentWorkspaceMcpClearInput,
   AgentWorkspaceMcpClearResult,
   AgentWorkspaceMcpCreateInput,
   AgentWorkspaceMcpFailure,
@@ -44,7 +43,7 @@ const WorkspaceListTool = Tool.make("workspace_list", {
 
 const WorkspaceActivateTool = Tool.make("workspace_activate", {
   description:
-    "Activate a registered workspace on THIS thread: reads its live AGENTS.md, switches this thread's working root to the workspace path, and automatically continues work in the new root on the next turn. Call last in your turn. Fails if the catalog has errors or the name is unknown.",
+    "Activate a registered workspace on THIS thread: updates the thread's active workspace and returns its live AGENTS.md and target directory so you continue in the same turn with context preserved. Fails if the catalog has errors or the name is unknown.",
   parameters: AgentWorkspaceMcpActivateInput,
   success: AgentWorkspaceMcpActivateResult,
   failure: AgentWorkspaceToolFailure,
@@ -60,8 +59,7 @@ const WorkspaceActivateTool = Tool.make("workspace_activate", {
 
 const WorkspaceClearTool = Tool.make("workspace_clear", {
   description:
-    "Clear this thread's active workspace and restore its original project or worktree working root.",
-  parameters: AgentWorkspaceMcpClearInput,
+    "Clear this thread's active workspace and return the thread's original project or worktree directory so you continue in the same turn.",
   success: AgentWorkspaceMcpClearResult,
   failure: AgentWorkspaceToolFailure,
   failureMode: "return",

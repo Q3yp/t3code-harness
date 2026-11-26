@@ -4823,9 +4823,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const workspaceRootChanged =
       command.type === "thread.metadata.update" &&
-      ((command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath) ||
-        (command.activeWorkspace !== undefined &&
-          (command.activeWorkspace?.path ?? null) !== (thread.activeWorkspace?.path ?? null)));
+      command.worktreePath !== undefined &&
+      command.worktreePath !== thread.worktreePath;
     const needsProviderState =
       command.type === "thread.runtime-mode.set" ||
       command.type === "thread.model-selection.set" ||

@@ -50,6 +50,7 @@ interface CompactToolOutput {
   taskId?: string;
   scheduledTaskId?: string;
   status?: "rolled_back";
+  alreadyActive?: boolean;
   continuationStatus?: "scheduled" | "skipped";
   htmlRender?: HtmlRenderReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
@@ -143,6 +144,7 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
       if (id !== undefined) output[key] = id;
     }
     if (data.status === "rolled_back") output.status = "rolled_back";
+    if (typeof data.alreadyActive === "boolean") output.alreadyActive = data.alreadyActive;
     const continuationStatus = Predicate.isObject(data.continuation)
       ? data.continuation.status
       : data.continuationStatus;

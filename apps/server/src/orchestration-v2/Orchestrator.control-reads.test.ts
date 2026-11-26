@@ -820,6 +820,20 @@ it.effect(
       }
       yield* orchestrator.dispatch({
         type: "thread.metadata.update",
+        commandId: CommandId.make("active-workspace-control"),
+        threadId,
+        activeWorkspace: { name: "writing", path: "/workspaces/writing" },
+      });
+      assert.deepEqual((yield* projections.getThread(threadId)).activeWorkspace, {
+        name: "writing",
+        path: "/workspaces/writing",
+      });
+      assert.equal(
+        (yield* projections.getThreadProviderContext(threadId)).providerSessions.length,
+        1,
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
         commandId: CommandId.make("workspace-control"),
         threadId,
         worktreePath: "/new-repo",

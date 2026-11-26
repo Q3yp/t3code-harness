@@ -12,9 +12,7 @@ import {
   type AgentWorkspaceRegisterResult,
   type AgentWorkspaceUnregisterResult,
   CommandId,
-  MessageId,
   type ProjectId,
-  type WorktreeMcpContinuationStatus,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -145,16 +143,19 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const commandIds = (scope: McpThreadInvocationScope, operation: string) =>
+  const commandId = (scope: McpThreadInvocationScope, operation: string) =>
     random.uuidV4().pipe(
-      Effect.map((uuid) => {
-        const part = (kind: string, label: string) =>
-          [kind, "mcp", encodeURIComponent(scope.thread.providerSessionId), label, uuid].join(":");
-        return {
-          commandId: CommandId.make(part("command", operation)),
-          continuationMessageId: MessageId.make(part("message", `${operation}-continuation`)),
-        };
-      }),
+      Effect.map((uuid) =>
+        CommandId.make(
+          [
+            "command",
+            "mcp",
+            encodeURIComponent(scope.thread.providerSessionId),
+            operation,
+            uuid,
+          ].join(":"),
+        ),
+      ),
       Effect.orDie,
     );
 
@@ -203,34 +204,20 @@ const make = Effect.gen(function* () {
         path: live.workspace.path,
         source: live.source,
         instructions: live.instructions,
-        continuation: { status: "skipped" } as const,
-        note: `Workspace '${live.workspace.name}' is already active as this thread's working root (${live.workspace.path}). Live instructions were reloaded.`,
+        alreadyActive: true,
+        note: `Workspace '${live.workspace.name}' is already active at ${live.workspace.path}. Live instructions reloaded; continue in this turn inside ${live.workspace.path}.`,
       };
     }
 
-    const ids = yield* commandIds(scope, "workspace-activate");
-    const continuationText = [
-      `Workspace "${live.workspace.name}" is now active. Your working root is ${live.workspace.path}.`,
-      `Source: ${live.source}`,
-      "",
-      live.instructions,
-      "",
-      input.continuationPrompt ??
-        "Continue the user's request in this workspace using the live instructions above.",
-    ].join("\n");
-
-    const bound = yield* threadManagement
+    const id = yield* commandId(scope, "workspace-activate");
+    yield* threadManagement
       .dispatch({
         type: "thread.metadata.update",
-        commandId: ids.commandId,
+        commandId: id,
         threadId: scope.thread.threadId,
         activeWorkspace: {
           name: live.workspace.name,
           path: live.workspace.path,
-        },
-        continuation: {
-          messageId: ids.continuationMessageId,
-          text: continuationText,
         },
       })
       .pipe(
@@ -246,22 +233,14 @@ const make = Effect.gen(function* () {
         ),
       );
 
-    const continuation: WorktreeMcpContinuationStatus = {
-      status: "scheduled",
-      delivery: bound.storedEvents.some(
-        ({ event }) => event.type === "run.created" && event.payload.status !== "queued",
-      )
-        ? "started"
-        : "queued",
-    };
-
     return {
       name: live.workspace.name,
       description: live.workspace.description,
       path: live.workspace.path,
       source: live.source,
-      continuation,
-      note: "Workspace activation accepted. Changing the working root detaches this provider session, so the current turn ends shortly after this call; the continuation turn automatically starts in the new workspace root with its live instructions and preserved conversation.",
+      instructions: live.instructions,
+      alreadyActive: false,
+      note: `Workspace '${live.workspace.name}' is now active. Target directory: ${live.workspace.path}. Continue the user's request in this turn using these live instructions; perform file operations and shell commands inside ${live.workspace.path} (use paths under it or cd into it when running commands).`,
     };
   });
 
@@ -289,7 +268,7 @@ const make = Effect.gen(function* () {
 
   const clear: AgentWorkspaceMcpService["Service"]["clear"] = Effect.fn(
     "AgentWorkspaceMcpService.clear",
-  )(function* (callerScope, input) {
+  )(function* (callerScope, _input) {
     const scope = yield* requireThreadScope(callerScope);
     const projection = yield* loadThread(scope);
     if (projection.thread.archivedAt !== null) {
@@ -305,26 +284,17 @@ const make = Effect.gen(function* () {
       return {
         clearedWorkspace: null,
         restoredCwd,
-        continuation: { status: "skipped" } as const,
-        note: `No workspace is active on this thread. Current working root remains ${restoredCwd}.`,
+        note: `No workspace is active on this thread. Target directory remains ${restoredCwd}.`,
       };
     }
 
-    const ids = yield* commandIds(scope, "workspace-clear");
-    const bound = yield* threadManagement
+    const id = yield* commandId(scope, "workspace-clear");
+    yield* threadManagement
       .dispatch({
         type: "thread.metadata.update",
-        commandId: ids.commandId,
+        commandId: id,
         threadId: scope.thread.threadId,
         activeWorkspace: null,
-        ...(input.continuationPrompt === undefined
-          ? {}
-          : {
-              continuation: {
-                messageId: ids.continuationMessageId,
-                text: input.continuationPrompt,
-              },
-            }),
       })
       .pipe(
         Effect.catchCause((cause) =>
@@ -339,26 +309,10 @@ const make = Effect.gen(function* () {
         ),
       );
 
-    const continuation: WorktreeMcpContinuationStatus =
-      input.continuationPrompt === undefined
-        ? { status: "skipped" }
-        : {
-            status: "scheduled",
-            delivery: bound.storedEvents.some(
-              ({ event }) => event.type === "run.created" && event.payload.status !== "queued",
-            )
-              ? "started"
-              : "queued",
-          };
-
     return {
       clearedWorkspace: previous,
       restoredCwd,
-      continuation,
-      note:
-        continuation.status === "scheduled"
-          ? `Cleared workspace '${previous.name}'. The session detaches and continues in ${restoredCwd}.`
-          : `Cleared workspace '${previous.name}'. The session detaches and subsequent turns run in ${restoredCwd}.`,
+      note: `Cleared workspace '${previous.name}'. Continue in this turn with target directory ${restoredCwd} (use paths under it or cd into it when running commands).`,
     };
   });
 

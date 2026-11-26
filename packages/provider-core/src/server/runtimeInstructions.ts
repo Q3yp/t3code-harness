@@ -154,7 +154,7 @@ export function buildAgentWorkspacesInstructions(
   }
   const head = [
     "<agent_workspaces>",
-    "Workspaces hold live AGENTS.md instructions for a body of work and coexist with skills. Select a workspace by description when it matches the user's task, then call `workspace_activate` (which updates this thread's working root, reads its live AGENTS.md, and automatically continues work in the new root). Use `workspace_list` to refresh, `workspace_clear` to restore the thread's original root, and `create_workspace` / `workspace_register` / `workspace_unregister` only when the user authorizes managing workspaces. Read linked guidelines and nested AGENTS.md files as needed; save work-specific learning only when authorized.",
+    "Workspaces hold live AGENTS.md instructions for a body of work and coexist with skills. Select a workspace by description when it matches the user's task, then call `workspace_activate` (which activates the workspace on this thread and returns its live AGENTS.md and target directory in the tool result so you continue in the same turn). Use `workspace_list` to refresh, `workspace_clear` to restore the thread's original root, and `create_workspace` / `workspace_register` / `workspace_unregister` only when the user authorizes managing workspaces. Read linked guidelines and nested AGENTS.md files as needed; save work-specific learning only when authorized.",
     ...(catalog.activeWorkspace
       ? [
           `Active workspace: ${folderLabel(catalog.activeWorkspace.name)} (${folderPath(catalog.activeWorkspace.path)})`,

@@ -763,7 +763,11 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
           (t3ToolId === "workspace_activate" || t3ToolId === "workspace_clear") &&
           item.runId !== null &&
           runsWithWorkspaceHandoff.has(item.runId) &&
-          !(t3ToolId === "workspace_activate" && compactOutput?.continuationStatus === "skipped")
+          !(
+            t3ToolId === "workspace_activate" &&
+            (compactOutput?.alreadyActive === true ||
+              compactOutput?.continuationStatus === "skipped")
+          )
         ) {
           continue;
         }

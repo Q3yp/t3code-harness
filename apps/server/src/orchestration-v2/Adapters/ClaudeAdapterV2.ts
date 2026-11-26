@@ -2528,6 +2528,7 @@ export function makeClaudeQueryOptions(input: {
   readonly resume: boolean;
   readonly resumeSessionAt?: string;
   readonly cwd: string | null;
+  readonly extraDirectories?: ReadonlyArray<string>;
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
   readonly attachmentsDir?: string;
@@ -2736,6 +2737,7 @@ export function makeClaudeQueryOptions(input: {
   };
   const additionalDirectories = [
     ...(input.cwd === null ? [] : [input.cwd]),
+    ...(input.extraDirectories ?? []),
     ...(input.workspace?.extraRoots ?? []),
     ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
     ...claudeLaunchArgDirectories(input.settings?.launchArgs),
@@ -6266,10 +6268,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
+        const requestedSessionCwd = input.runtimePolicy.cwd;
+        const resumedSessionCwd =
+          input.resumeFromSession?.cwd != null &&
+          input.resumeFromSession.cwd !== requestedSessionCwd &&
+          (input.runtimePolicy.agentWorkspaces?.activeWorkspace != null ||
+            (input.runtimePolicy.agentWorkspaces?.workspaces.some(
+              (workspace) => workspace.path === input.resumeFromSession?.cwd,
+            ) ??
+              false))
+            ? input.resumeFromSession.cwd
+            : requestedSessionCwd;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
           providerInstanceId: adapterOptions.instanceId,
-          cwd: input.runtimePolicy.cwd,
+          cwd: resumedSessionCwd,
           model: input.modelSelection.model,
           now,
         });
@@ -13705,6 +13718,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
+          const queryCwd =
+            shouldResume &&
+            resumedSessionCwd !== null &&
+            resumedSessionCwd !== turnInput.runtimePolicy.cwd &&
+            (turnInput.runtimePolicy.agentWorkspaces?.activeWorkspace != null ||
+              (turnInput.runtimePolicy.agentWorkspaces?.workspaces.some(
+                (workspace) => workspace.path === resumedSessionCwd,
+              ) ??
+                false))
+              ? resumedSessionCwd
+              : turnInput.runtimePolicy.cwd;
+          const extraDirectories =
+            queryCwd !== turnInput.runtimePolicy.cwd && turnInput.runtimePolicy.cwd !== null
+              ? [turnInput.runtimePolicy.cwd]
+              : undefined;
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -13713,7 +13741,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             title: turnInput.appThread.title,
             resume: shouldResume,
             ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
-            cwd: turnInput.runtimePolicy.cwd,
+            cwd: queryCwd,
+            ...(extraDirectories === undefined ? {} : { extraDirectories }),
             ...(turnInput.runtimePolicy.workspace === undefined
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),

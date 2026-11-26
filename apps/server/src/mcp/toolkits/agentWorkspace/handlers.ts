@@ -20,11 +20,11 @@ const handlers = {
       return yield* service.activate(scope, input);
     }),
   ),
-  workspace_clear: McpToolAccess.actsAsCaller((input) =>
+  workspace_clear: McpToolAccess.actsAsCaller(() =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* AgentWorkspaceMcpService.AgentWorkspaceMcpService;
-      return yield* service.clear(scope, input);
+      return yield* service.clear(scope, {});
     }),
   ),
   workspace_register: McpToolAccess.writesEnvironment((input) =>

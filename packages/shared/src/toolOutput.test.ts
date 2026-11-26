@@ -164,6 +164,12 @@ describe("compactDynamicToolOutput", () => {
     expect(compactDynamicToolOutput({ threadId: "known", body: "x".repeat(1_000_000) })).toEqual({
       threadId: "known",
     });
+    expect(compactDynamicToolOutput({ alreadyActive: true, name: "writing" })).toEqual({
+      alreadyActive: true,
+    });
+    expect(compactDynamicToolOutput({ alreadyActive: false, name: "writing" })).toEqual({
+      alreadyActive: false,
+    });
   });
 });
 
