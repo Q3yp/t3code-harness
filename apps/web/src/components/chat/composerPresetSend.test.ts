@@ -62,7 +62,6 @@ function makeProviderEntry(overrides: Partial<ProviderInstanceEntry> = {}): Prov
 }
 
 const opusPreset: ModelPreset = {
-  id: "preset-opus",
   name: "opus",
   modelSelection: {
     instanceId: ProviderInstanceId.make("claude"),

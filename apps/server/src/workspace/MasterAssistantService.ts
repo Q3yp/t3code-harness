@@ -157,12 +157,21 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
     return masterFolderRoot(config.baseDir, path);
   });
 
-  const hasActiveProjectAtRoot = (target: string) =>
-    projectStore !== undefined
-      ? projectStore.findActiveByWorkspaceRoot(target).pipe(Effect.map(Option.isSome))
-      : projects !== undefined
-        ? projects.getByWorkspaceRoot(target).pipe(Effect.map(Option.isSome))
-        : Effect.succeed(false);
+  const hasActiveProjectAtRoot = (target: string): Effect.Effect<boolean> => {
+    if (projectStore !== undefined) {
+      return projectStore.findActiveByWorkspaceRoot(target).pipe(
+        Effect.map(Option.isSome),
+        Effect.orElseSucceed(() => false),
+      );
+    }
+    if (projects !== undefined) {
+      return projects.getByWorkspaceRoot(target).pipe(
+        Effect.map(Option.isSome),
+        Effect.orElseSucceed(() => false),
+      );
+    }
+    return Effect.succeed(false);
+  };
 
   const canonicalRoot = (root: string) =>
     fileSystem.realPath(root).pipe(

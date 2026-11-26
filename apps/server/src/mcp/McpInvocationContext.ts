@@ -320,7 +320,10 @@ const threadCallerRequired = (operation: string) =>
 
 export type McpThreadInvocationScope = McpInvocationScope & { readonly thread: McpThreadCaller };
 
-export const requireThreadScope = (scope: McpInvocationScope, operation: string) =>
+export const requireThreadScope = (
+  scope: McpInvocationScope,
+  operation: string,
+): Effect.Effect<McpThreadInvocationScope, OrchestratorMcpFailure> =>
   scope.thread === undefined
     ? Effect.fail(threadCallerRequired(operation))
     : Effect.succeed(scope as McpThreadInvocationScope);

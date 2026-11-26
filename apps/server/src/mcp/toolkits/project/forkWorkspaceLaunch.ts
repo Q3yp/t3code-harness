@@ -15,7 +15,7 @@ export const resolveLaunchWorkspace = (
   workspaceName: string | undefined,
 ): Effect.Effect<ThreadActiveWorkspace | undefined, OrchestratorMcpFailure> =>
   workspaceName === undefined
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : Effect.serviceOption(AgentWorkspaceService.AgentWorkspaceService).pipe(
         Effect.flatMap(
           Option.match({

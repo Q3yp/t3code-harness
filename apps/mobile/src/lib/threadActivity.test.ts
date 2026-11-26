@@ -2337,7 +2337,10 @@ it("attaches full thoughtStream only when streamLiveThinking is enabled", () => 
   const settledThought = deriveThreadFeedPresentation(
     buildThreadFeed([
       projected(userMessage(), 0),
-      projected({ ...thought, status: "completed", streaming: false, completedAt: at }, 1),
+      projected(
+        { ...thought, status: "completed", streaming: false, completedAt: DateTime.makeUnsafe(at) },
+        1,
+      ),
     ]),
     { runId, status: "running", startedAt: at, completedAt: null },
     new Set(),

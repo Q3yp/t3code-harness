@@ -1,9 +1,9 @@
 import {
   type CommandId,
   type NodeId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2InternalCommand,
   type OrchestrationV2Run,
-  type OrchestrationV2Thread,
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
@@ -22,12 +22,12 @@ export type ServerTurnItemRecordCommand = Extract<
 >;
 
 export interface RunningTurnContextLike {
-  readonly run: Pick<
-    OrchestrationV2Run,
-    "id" | "rootNodeId" | "providerThreadId" | "providerInstanceId"
-  > | null;
-  readonly providerThread: { readonly id: ProviderThreadId } | null;
-  readonly providerTurn: { readonly id: ProviderTurnId } | null;
+  readonly run?:
+    | Pick<OrchestrationV2Run, "id" | "rootNodeId" | "providerThreadId" | "providerInstanceId">
+    | null
+    | undefined;
+  readonly providerThread?: { readonly id: ProviderThreadId } | null | undefined;
+  readonly providerTurn?: { readonly id: ProviderTurnId } | null | undefined;
 }
 
 export function activeWorkspacePathChanged(
@@ -46,7 +46,7 @@ export function activeWorkspacePathChanged(
 
 export function buildWorkspaceHandoffTurnItem(input: {
   readonly commandId: CommandId;
-  readonly thread: Pick<OrchestrationV2Thread, "id" | "providerInstanceId">;
+  readonly thread: Pick<OrchestrationV2AppThread, "id" | "providerInstanceId">;
   readonly running: RunningTurnContextLike;
   readonly ordinal: number;
   readonly fromWorkspace: ThreadActiveWorkspace | null;
@@ -54,7 +54,7 @@ export function buildWorkspaceHandoffTurnItem(input: {
   readonly now: DateTime.Utc;
 }): {
   readonly turnItem: OrchestrationV2TurnItem;
-  readonly providerInstanceId: OrchestrationV2Thread["providerInstanceId"];
+  readonly providerInstanceId: OrchestrationV2AppThread["providerInstanceId"];
 } {
   const activeRun = input.running.run;
   const turnItem: OrchestrationV2TurnItem = {
@@ -85,7 +85,7 @@ export function buildWorkspaceHandoffTurnItem(input: {
 
 export function buildServerRecordedTurnItem(input: {
   readonly command: ServerTurnItemRecordCommand;
-  readonly thread: Pick<OrchestrationV2Thread, "providerInstanceId">;
+  readonly thread: Pick<OrchestrationV2AppThread, "providerInstanceId">;
   readonly running: RunningTurnContextLike;
   readonly ordinal: number;
   readonly now: DateTime.Utc;
@@ -93,7 +93,7 @@ export function buildServerRecordedTurnItem(input: {
   readonly turnItem: OrchestrationV2TurnItem;
   readonly runId: RunId | null;
   readonly nodeId: NodeId | null;
-  readonly providerInstanceId: OrchestrationV2Thread["providerInstanceId"];
+  readonly providerInstanceId: OrchestrationV2AppThread["providerInstanceId"];
 } {
   const { command, running, now } = input;
   const runId = command.runId ?? running.run?.id ?? null;

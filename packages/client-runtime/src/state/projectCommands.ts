@@ -30,6 +30,7 @@ import {
 } from "./runtime.ts";
 import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import type { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 
@@ -139,18 +140,17 @@ export function createProjectEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: string; input: { projectId: string } }) =>
       JSON.stringify([environmentId, input.projectId]),
   };
-  const createEnsureProjectCommand = <
-    Tag extends typeof WS_METHODS.projectsEnsureScratch | typeof WS_METHODS.projectsEnsureMaster,
-    NotLoadedError,
-  >(config: {
+  const createEnsureProjectCommand = <Input, EnsureError, NotLoadedError>(config: {
     readonly label: string;
-    readonly tag: Tag;
+    readonly ensure: (
+      input: Input,
+    ) => Effect.Effect<{ readonly projectId: ProjectId }, EnsureError, EnvironmentSupervisor>;
     readonly notLoadedError: (projectId: ProjectId) => NotLoadedError;
   }) =>
     createEnvironmentCommand(runtime, {
       label: config.label,
-      execute: (input: EnvironmentRpcInput<Tag>, registry, environmentId) =>
-        request(config.tag, input).pipe(
+      execute: (input: Input, registry, environmentId) =>
+        config.ensure(input).pipe(
           Effect.flatMap(({ projectId }) =>
             AtomRegistry.toStream(registry, options.projectAtom({ environmentId, projectId })).pipe(
               Stream.filter(Predicate.isNotNull),
@@ -236,12 +236,14 @@ export function createProjectEnvironmentAtoms<R, E>(
     // project is in the client store, since drafts key off its stored path.
     openScratch: createEnsureProjectCommand({
       label: "environment-data:projects:open-scratch",
-      tag: WS_METHODS.projectsEnsureScratch,
+      ensure: (input: EnvironmentRpcInput<typeof WS_METHODS.projectsEnsureScratch>) =>
+        request(WS_METHODS.projectsEnsureScratch, input),
       notLoadedError: (projectId) => new ScratchProjectNotLoadedError({ projectId }),
     }),
     openMaster: createEnsureProjectCommand({
       label: "environment-data:projects:open-master",
-      tag: WS_METHODS.projectsEnsureMaster,
+      ensure: (input: EnvironmentRpcInput<typeof WS_METHODS.projectsEnsureMaster>) =>
+        request(WS_METHODS.projectsEnsureMaster, input),
       notLoadedError: (projectId) => new MasterProjectNotLoadedError({ projectId }),
     }),
     createNew: createEnvironmentRpcCommand(runtime, {
