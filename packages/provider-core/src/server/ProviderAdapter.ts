@@ -86,8 +86,6 @@ export const ProviderAdapterV2MasterAssistant = Schema.Struct({
   path: Schema.String,
   constitutionPath: Schema.optional(Schema.String),
   constitution: Schema.optional(Schema.String),
-  memoryIndex: Schema.optional(Schema.String),
-  memoryManifest: Schema.optional(Schema.String),
 });
 export type ProviderAdapterV2MasterAssistant = typeof ProviderAdapterV2MasterAssistant.Type;
 

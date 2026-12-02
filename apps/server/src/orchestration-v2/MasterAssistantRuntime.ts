@@ -2,12 +2,14 @@ import {
   CommandId,
   MessageId,
   ThreadId,
+  TrimmedNonEmptyString,
   isListedThreadLineage,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
   type ProjectId,
+  type RunId,
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
@@ -24,6 +26,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
+import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -75,15 +78,12 @@ function latestAssistantMessageText(
   messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
   runId: string,
 ): string | null {
+  // Never fall back to a previous run's reply; a failed or silent turn must report no text.
   const forRun = messages.findLast(
     (message) =>
       message.role === "assistant" && message.runId === runId && message.text.trim().length > 0,
   );
-  if (forRun !== undefined) return forRun.text;
-  const latest = messages.findLast(
-    (message) => message.role === "assistant" && message.text.trim().length > 0,
-  );
-  return latest?.text ?? null;
+  return forRun?.text ?? null;
 }
 
 function describeRuntimeRequest(
@@ -217,8 +217,11 @@ export const make = Effect.gen(function* () {
         );
     }
 
-    const strandedRoots = listedRows.filter((row) => row.id !== canonical.id);
-    if (strandedRoots.length === 0 || managedFolders === undefined) return;
+    // Include both stranded roots and orphaned children whose parent already moved out of Master.
+    const strandedEntries = masterEntries.filter(
+      (entry) => entry.id !== canonical.id && entry.lineage.rootThreadId !== canonical.id,
+    );
+    if (strandedEntries.length === 0 || managedFolders === undefined) return;
 
     const scratch = yield* managedFolders.ensureScratchProject.pipe(
       Effect.catchCause((cause) =>
@@ -229,14 +232,58 @@ export const make = Effect.gen(function* () {
     );
     if (scratch === null) return;
 
-    for (const stranded of strandedRoots) {
-      const familyEntries = masterEntries.filter(
-        (entry) => entry.id === stranded.id || entry.lineage.rootThreadId === stranded.id,
-      );
+    const families = new Map<ThreadId, Array<(typeof strandedEntries)[number]>>();
+    for (const entry of strandedEntries) {
+      const rootId = entry.lineage.rootThreadId;
+      const list = families.get(rootId) ?? [];
+      list.push(entry);
+      families.set(rootId, list);
+    }
+
+    for (const [rootId, familyEntries] of families) {
+      const rootInMaster = familyEntries.find((entry) => entry.id === rootId);
+      const rootRow = Option.getOrNull(yield* projections.getThread(rootId).pipe(Effect.option));
+      const rootAlreadyMoved =
+        rootInMaster === undefined &&
+        rootRow !== null &&
+        rootRow.deletedAt === null &&
+        rootRow.projectId !== masterProjectId;
+
+      const targetProjectId = rootAlreadyMoved ? rootRow.projectId : scratch.projectId;
+      let targetWorktreePath: typeof TrimmedNonEmptyString.Type | null | undefined = undefined;
+      if (rootAlreadyMoved) {
+        targetWorktreePath = rootRow.worktreePath;
+      } else {
+        const existingWorktree = rootRow?.worktreePath ?? null;
+        const pointsInsideMaster =
+          existingWorktree !== null &&
+          masterAssistant !== undefined &&
+          (yield* masterAssistant
+            .isMasterPath(existingWorktree)
+            .pipe(Effect.orElseSucceed(() => false)));
+        if (existingWorktree !== null && !pointsInsideMaster) {
+          targetWorktreePath = existingWorktree;
+        } else {
+          const allocated = Option.getOrNull(
+            yield* managedFolders
+              .folderForThread({
+                projectId: scratch.projectId,
+                threadId: rootId,
+                text: rootRow?.title ?? rootId,
+              })
+              .pipe(Effect.orElseSucceed(() => Option.none<string>())),
+          );
+          targetWorktreePath =
+            allocated !== null && allocated.trim().length > 0
+              ? TrimmedNonEmptyString.make(allocated.trim())
+              : null;
+        }
+      }
+
       // Move the root first so children remain consistent with their root project.
       const ordered = [
-        ...familyEntries.filter((entry) => entry.id === stranded.id),
-        ...familyEntries.filter((entry) => entry.id !== stranded.id),
+        ...familyEntries.filter((entry) => entry.id === rootId),
+        ...familyEntries.filter((entry) => entry.id !== rootId),
       ];
       for (const entry of ordered) {
         yield* orchestrator
@@ -244,8 +291,11 @@ export const make = Effect.gen(function* () {
             type: "thread.project.reassign",
             commandId: CommandId.make(`command:master-reconcile:reassign:${entry.id}`),
             threadId: entry.id,
-            projectId: scratch.projectId,
-            ...(entry.id === stranded.id ? { launchedByMaster: true } : {}),
+            projectId: targetProjectId,
+            ...(targetWorktreePath === undefined ? {} : { worktreePath: targetWorktreePath }),
+            ...(entry.id === rootId && isListedThreadLineage(entry.lineage)
+              ? { launchedByMaster: true }
+              : {}),
           })
           .pipe(
             Effect.catchCause((cause) =>
@@ -323,6 +373,8 @@ export const make = Effect.gen(function* () {
   const loadTrackedThread = Effect.fn("MasterAssistantRuntime.loadTrackedThread")(function* (
     threadId: ThreadId,
     options: {
+      readonly runId?: RunId | null;
+      readonly userMessageId?: MessageId | null;
       readonly includeTurnItems?: boolean;
     } = {},
   ) {
@@ -332,11 +384,16 @@ export const make = Effect.gen(function* () {
     const projection = yield* projections
       .getThreadRecords(
         threadId,
-        options.includeTurnItems ? ["messages", "runs", "turnItems"] : ["messages", "runs"],
+        options.includeTurnItems
+          ? ["messages", "runs", "attempts", "runtimeRequests", "turnItems"]
+          : ["messages", "runs", "attempts", "runtimeRequests"],
         {
           messageRoles: ["assistant"],
-          recentMessageLimit: 4,
-          turnItemTypes: options.includeTurnItems ? ["user_input_request", "approval_request"] : [],
+          ...(options.runId ? { messageRunIds: [options.runId] } : { recentMessageLimit: 4 }),
+          turnItemTypes: options.includeTurnItems
+            ? ["proposed_plan", "user_input_request", "approval_request"]
+            : [],
+          ...(options.includeTurnItems && options.runId ? { turnItemRunIds: [options.runId] } : {}),
         },
       )
       .pipe(Effect.option);
@@ -344,7 +401,6 @@ export const make = Effect.gen(function* () {
 
     const thread = projection.value.thread;
     if (
-      thread.launchedByMaster !== true ||
       thread.projectId === masterProjectId ||
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
@@ -353,7 +409,41 @@ export const make = Effect.gen(function* () {
     ) {
       return null;
     }
-    return projection.value;
+
+    const matchingRun =
+      options.runId != null
+        ? projection.value.runs.find((run) => run.id === options.runId)
+        : undefined;
+    const effectiveUserMessageId = options.userMessageId ?? matchingRun?.userMessageId ?? null;
+    const userMessage =
+      effectiveUserMessageId === null
+        ? null
+        : yield* projections
+            .getThreadRecords(threadId, ["messages"], {
+              messageIds: [effectiveUserMessageId],
+              turnItemTypes: [],
+            })
+            .pipe(
+              Effect.map(
+                (records) =>
+                  records.messages.find((message) => message.id === effectiveUserMessageId) ?? null,
+              ),
+              Effect.orElseSucceed(() => null),
+            );
+
+    let isMasterTracked = thread.launchedByMaster === true;
+    if (!isMasterTracked && userMessage?.senderThreadId !== undefined) {
+      const canonicalMaster = yield* findCanonicalMasterThreadId(masterProjectId);
+      if (canonicalMaster !== null && userMessage.senderThreadId === canonicalMaster.id) {
+        isMasterTracked = true;
+      }
+    }
+    if (!isMasterTracked) return null;
+
+    return {
+      ...projection.value,
+      userMessage,
+    };
   });
 
   const maybeTriggerAutoDream = Effect.fn("MasterAssistantRuntime.maybeTriggerAutoDream")(
@@ -461,10 +551,40 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const projection = yield* loadTrackedThread(event.threadId);
+    const projection = yield* loadTrackedThread(event.threadId, {
+      runId: event.payload.id,
+      userMessageId: event.payload.userMessageId,
+      includeTurnItems: true,
+    });
     if (projection === null) return;
 
-    if (status === "completed" && masterAssistant !== undefined && masterMemory !== undefined) {
+    const { thread, messages, attempts, runtimeRequests, turnItems, userMessage } = projection;
+    const isMaintenanceTurn =
+      userMessage !== null &&
+      (userMessage.idleCompaction !== undefined || isSlashCommandMessage(userMessage));
+    if (isMaintenanceTurn && status === "completed") {
+      return;
+    }
+
+    const activeAttempt =
+      event.payload.activeAttemptId === null
+        ? undefined
+        : attempts.find((attempt) => attempt.id === event.payload.activeAttemptId);
+    const interactionMode = activeAttempt?.startedModes?.interactionMode ?? thread.interactionMode;
+    const isPlanOnlyTurn =
+      interactionMode === "plan" ||
+      turnItems.some((item) => item.runId === event.payload.id && item.type === "proposed_plan");
+    const hasPendingRequests = runtimeRequests.some((req) => req.status === "pending");
+
+    // Count only real closed-loop completions; exclude maintenance turns (/compact), plan proposals, and pending-request turns.
+    if (
+      status === "completed" &&
+      !isMaintenanceTurn &&
+      !isPlanOnlyTurn &&
+      !hasPendingRequests &&
+      masterAssistant !== undefined &&
+      masterMemory !== undefined
+    ) {
       const masterRoot = yield* masterAssistant.masterRoot.pipe(
         Effect.orElseSucceed(() => null as string | null),
       );
@@ -473,7 +593,6 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const { thread, messages } = projection;
     const link = yield* formatTargetLink(thread.id, thread.title);
     const rawLastMessage = latestAssistantMessageText(messages, event.payload.id);
     const shell =
@@ -517,7 +636,10 @@ export const make = Effect.gen(function* () {
     event: Extract<OrchestrationV2DomainEvent, { readonly type: "runtime-request.updated" }>,
   ) {
     if (event.payload.status !== "pending") return;
-    const projection = yield* loadTrackedThread(event.threadId, { includeTurnItems: true });
+    const projection = yield* loadTrackedThread(event.threadId, {
+      runId: event.runId ?? null,
+      includeTurnItems: true,
+    });
     if (projection === null) return;
 
     const { thread, turnItems } = projection;

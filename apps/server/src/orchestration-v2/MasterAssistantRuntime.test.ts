@@ -149,7 +149,7 @@ function makeHarness(input: {
           return Effect.succeed({
             thread,
             runs: [],
-            runAttempts: [],
+            attempts: [],
             nodes: [],
             providerSessions: [],
             providerThreads: [],
@@ -192,6 +192,7 @@ function makeHarness(input: {
           projectId: SCRATCH_PROJECT_ID,
           workspaceRoot: "/tmp/scratch",
         }),
+        folderForThread: ({ threadId }) => Effect.succeedSome(`/tmp/scratch/${threadId}`),
       }),
       Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
         getEnvironmentId: Effect.succeed(ENV_ID),
@@ -536,7 +537,7 @@ it.effect(
             return Effect.succeed({
               thread: found,
               runs: [],
-              runAttempts: [],
+              attempts: [],
               nodes: [],
               providerSessions: [],
               providerThreads: [],
@@ -682,5 +683,373 @@ it.effect(
       yield* runtime.drain;
 
       assert.equal(completedPasses, 1);
+    }),
+);
+
+it.effect(
+  "isolates per-run assistant replies, tracks t3_thread_send user threads, ignores /compact & plan turns for AutoDream, and recovers orphaned Scratch children",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-12-02T05:00:00.000Z");
+      const master = makeThread({
+        id: MASTER_THREAD_ID,
+        projectId: MASTER_PROJECT_ID,
+        title: "Master",
+      });
+      // Parent already moved to Scratch; its child is still stranded in Master.
+      const movedParentId = ThreadId.make("thread-already-moved-parent");
+      const movedParent = makeThread({
+        id: movedParentId,
+        projectId: SCRATCH_PROJECT_ID,
+        title: "Moved Parent",
+        worktreePath: "/tmp/scratch/moved-parent" as never,
+      });
+      const orphanedChildId = ThreadId.make("thread-orphaned-child");
+      const orphanedChild = makeThread({
+        id: orphanedChildId,
+        projectId: MASTER_PROJECT_ID,
+        title: "Orphaned side chat",
+        lineage: {
+          parentThreadId: movedParentId,
+          relationshipToParent: "fork",
+          rootThreadId: movedParentId,
+          sideChat: true,
+        },
+      });
+      // User-created thread (launchedByMaster absent) continued by Master via t3_thread_send.
+      const userThreadId = ThreadId.make("thread-user-continued");
+      const userThread = makeThread({
+        id: userThreadId,
+        projectId: WORK_PROJECT_ID,
+        title: "User feature thread",
+      });
+      // Master-launched thread that runs /compact, plan mode, and a failed silent turn.
+      const tracked = makeThread({
+        id: TRACKED_THREAD_ID,
+        projectId: WORK_PROJECT_ID,
+        title: "Tracked task",
+        launchedByMaster: true,
+      });
+
+      const userSendMsgId = MessageId.make("msg-from-master");
+      const compactMsgId = MessageId.make("msg-compact");
+      const planMsgId = MessageId.make("msg-plan");
+      const prevRunId = RunId.make("run-prev-success");
+      const failedRunId = RunId.make("run-silent-fail");
+
+      const messagesByThread = new Map<ThreadId, ReadonlyArray<OrchestrationV2ConversationMessage>>(
+        [
+          [
+            userThreadId,
+            [
+              {
+                id: userSendMsgId,
+                threadId: userThreadId,
+                runId: RunId.make("run-user-send"),
+                nodeId: null,
+                role: "user",
+                text: "Finish the migration",
+                senderThreadId: MASTER_THREAD_ID,
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "mcp",
+                createdAt: now,
+                updatedAt: now,
+              },
+              {
+                id: MessageId.make("msg-user-reply"),
+                threadId: userThreadId,
+                runId: RunId.make("run-user-send"),
+                nodeId: null,
+                role: "assistant",
+                text: "Migration completed cleanly.",
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            ],
+          ],
+          [
+            TRACKED_THREAD_ID,
+            [
+              {
+                id: compactMsgId,
+                threadId: TRACKED_THREAD_ID,
+                runId: RunId.make("run-compact"),
+                nodeId: null,
+                role: "user",
+                text: "/compact",
+                attachments: [],
+                streaming: false,
+                createdBy: "user",
+                creationSource: "web",
+                createdAt: now,
+                updatedAt: now,
+              },
+              {
+                id: planMsgId,
+                threadId: TRACKED_THREAD_ID,
+                runId: RunId.make("run-plan"),
+                nodeId: null,
+                role: "user",
+                text: "Propose a plan",
+                attachments: [],
+                streaming: false,
+                createdBy: "user",
+                creationSource: "web",
+                createdAt: now,
+                updatedAt: now,
+              },
+              {
+                id: MessageId.make("msg-prev-ok"),
+                threadId: TRACKED_THREAD_ID,
+                runId: prevRunId,
+                nodeId: null,
+                role: "assistant",
+                text: "OLD PREVIOUS SUCCESS MESSAGE",
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            ],
+          ],
+        ],
+      );
+
+      const turnItemsByThread = new Map<ThreadId, ReadonlyArray<OrchestrationV2TurnItem>>([
+        [
+          TRACKED_THREAD_ID,
+          [
+            {
+              id: TurnItemId.make("item-plan"),
+              threadId: TRACKED_THREAD_ID,
+              runId: RunId.make("run-plan"),
+              nodeId: NodeId.make("node-plan"),
+              type: "proposed_plan",
+              planMarkdown: "# Plan",
+              createdAt: now,
+              updatedAt: now,
+            } as unknown as OrchestrationV2TurnItem,
+          ],
+        ],
+      ]);
+
+      const threadsById = new Map<ThreadId, OrchestrationV2AppThread>([
+        [MASTER_THREAD_ID, master],
+        [movedParentId, movedParent],
+        [orphanedChildId, orphanedChild],
+        [userThreadId, userThread],
+        [TRACKED_THREAD_ID, tracked],
+      ]);
+
+      const dispatched: Array<OrchestrationV2Command | OrchestrationV2ServerCommand> = [];
+      const pubsub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+      const recordedTaskIds: Array<string> = [];
+
+      const layer = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return {
+                commandId: command.commandId,
+                accepted: true,
+                replayed: false,
+                events: [],
+                threadId: "threadId" in command ? command.threadId : null,
+              } as never;
+            }),
+          streamDomainEvents: Stream.fromPubSub(pubsub),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          listActiveShellIndex: () =>
+            Effect.succeed(
+              [...threadsById.values()].map((thread) => ({
+                id: thread.id,
+                projectId: thread.projectId,
+                lineage: thread.lineage,
+                settledOverride: thread.settledOverride,
+                settledAt: thread.settledAt,
+                pinnedAt: null,
+                pinOrderKey: null,
+                snoozedUntil: null,
+                mayBeLive: false,
+                hasRemoteTasks: false,
+              })),
+            ),
+          getThread: (threadId) => {
+            const found = threadsById.get(threadId);
+            return found
+              ? Effect.succeed(found)
+              : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }));
+          },
+          getThreadRecords: (threadId) => {
+            const found = threadsById.get(threadId);
+            if (!found) {
+              return Effect.fail(
+                new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }),
+              );
+            }
+            return Effect.succeed({
+              thread: found,
+              runs: [],
+              attempts: [],
+              nodes: [],
+              providerSessions: [],
+              providerThreads: [],
+              providerTurns: [],
+              runtimeRequests: [],
+              messages: messagesByThread.get(threadId) ?? [],
+              plans: [],
+              turnItems: turnItemsByThread.get(threadId) ?? [],
+              checkpointScopes: [],
+              checkpoints: [],
+              contextHandoffs: [],
+              contextTransfers: [],
+              subagents: [],
+            } as never);
+          },
+          getThreadShell: () => Effect.succeed({ lastError: "Crash without output" } as never),
+        }),
+        Layer.mock(MasterAssistantService.MasterAssistantService)({
+          masterRoot: Effect.succeed("/tmp/master"),
+          getMasterProjectId: Effect.succeedSome(MASTER_PROJECT_ID),
+          ensureMasterProject: Effect.succeed({
+            projectId: MASTER_PROJECT_ID,
+            workspaceRoot: "/tmp/master",
+          }),
+          isMasterProject: (projectId) => Effect.succeed(projectId === MASTER_PROJECT_ID),
+          isMasterPath: () => Effect.succeed(false),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/tmp/projects",
+          ensureScratchProject: Effect.succeed({
+            projectId: SCRATCH_PROJECT_ID,
+            workspaceRoot: "/tmp/scratch",
+          }),
+          folderForThread: ({ threadId }) => Effect.succeedSome(`/tmp/scratch/${threadId}`),
+        }),
+        Layer.mock(MasterMemoryService.MasterMemoryService)({
+          recordDreamSignal: (_root, completedThreadId) =>
+            Effect.sync(() => {
+              if (completedThreadId && !recordedTaskIds.includes(completedThreadId)) {
+                recordedTaskIds.push(completedThreadId);
+              }
+              return {
+                lastDreamAt: null,
+                eventsSinceDream: recordedTaskIds.length,
+                completedThreadIds: [...recordedTaskIds],
+                lock: null,
+              };
+            }),
+          tryAcquireDreamLock: () => Effect.succeed(false),
+          completeDreamPass: () => Effect.void,
+          releaseDreamLock: () => Effect.void,
+        }),
+      );
+
+      const runtime = yield* MasterAssistantRuntime.make.pipe(Effect.provide(layer));
+      yield* runtime.reconcile;
+
+      // Orphaned child whose parent already moved to Scratch must still be migrated with parent's worktreePath.
+      const orphanMove = dispatched.find(
+        (cmd) => cmd.type === "thread.project.reassign" && cmd.threadId === orphanedChildId,
+      );
+      assert.isDefined(orphanMove);
+      if (orphanMove?.type === "thread.project.reassign") {
+        assert.equal(orphanMove.projectId, SCRATCH_PROJECT_ID);
+        assert.equal(orphanMove.worktreePath, "/tmp/scratch/moved-parent");
+      }
+
+      yield* runtime.start();
+      yield* Effect.yieldNow;
+
+      const makeRun = (
+        id: RunId,
+        threadId: ThreadId,
+        userMessageId: MessageId,
+        status: "completed" | "failed",
+      ): OrchestrationV2Run => ({
+        id,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        modelSelection: master.modelSelection,
+        providerThreadId: null,
+        userMessageId,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status,
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+      });
+
+      // 1. /compact on tracked thread -> ignored for feedback & AutoDream.
+      yield* PubSub.publish(pubsub, {
+        id: EventId.make("evt-compact"),
+        threadId: TRACKED_THREAD_ID,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        occurredAt: now,
+        type: "run.updated",
+        payload: makeRun(RunId.make("run-compact"), TRACKED_THREAD_ID, compactMsgId, "completed"),
+      });
+      // 2. Plan-proposal turn on tracked thread -> relays to Master, does NOT count for AutoDream.
+      yield* PubSub.publish(pubsub, {
+        id: EventId.make("evt-plan"),
+        threadId: TRACKED_THREAD_ID,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        occurredAt: now,
+        type: "run.updated",
+        payload: makeRun(RunId.make("run-plan"), TRACKED_THREAD_ID, planMsgId, "completed"),
+      });
+      // 3. Silent failed turn -> must NOT leak OLD PREVIOUS SUCCESS MESSAGE from prevRunId.
+      yield* PubSub.publish(pubsub, {
+        id: EventId.make("evt-silent-fail"),
+        threadId: TRACKED_THREAD_ID,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        occurredAt: now,
+        type: "run.updated",
+        payload: makeRun(failedRunId, TRACKED_THREAD_ID, MessageId.make("msg-f"), "failed"),
+      });
+      // 4. User-created thread continued by Master via t3_thread_send -> relays AND counts for AutoDream.
+      yield* PubSub.publish(pubsub, {
+        id: EventId.make("evt-user-send"),
+        threadId: userThreadId,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        occurredAt: now,
+        type: "run.updated",
+        payload: makeRun(RunId.make("run-user-send"), userThreadId, userSendMsgId, "completed"),
+      });
+
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      yield* runtime.drain;
+
+      // Only the real closed-loop t3_thread_send task counted for AutoDream (not /compact or plan).
+      assert.deepStrictEqual(recordedTaskIds, [userThreadId]);
+
+      const messagesToMaster = dispatched.filter(
+        (cmd): cmd is Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> =>
+          cmd.type === "message.dispatch" && cmd.threadId === MASTER_THREAD_ID,
+      );
+      const failFeedback = messagesToMaster.find((cmd) => cmd.notification?.outcome === "failed");
+      assert.isDefined(failFeedback);
+      assert.notInclude(failFeedback?.text ?? "", "OLD PREVIOUS SUCCESS MESSAGE");
+      assert.include(failFeedback?.text ?? "", "Crash without output");
+
+      const userSendFeedback = messagesToMaster.find((cmd) =>
+        cmd.text.includes("Migration completed cleanly."),
+      );
+      assert.isDefined(userSendFeedback);
     }),
 );

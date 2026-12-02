@@ -1,4 +1,5 @@
 import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -15,35 +16,41 @@ it("truncates MEMORY.md at 200 lines and excludes frontmatter/comments from the 
   const lines = Array.from({ length: 210 }, (_, i) => `- [topic-${i}.md](memory/topic-${i}.md)`);
   const result = MasterMemoryService.truncateMemoryIndex(`${header}${lines.join("\n")}`);
   assert.isTrue(result.truncated);
-  assert.equal(result.totalLines, 210);
-  assert.include(result.content, "topic-0.md");
-  assert.include(result.content, "topic-199.md");
-  assert.notInclude(result.content, "topic-200.md");
-  assert.include(result.content, "exceeded the 200-line / 25 KB startup cap");
+  assert.equal(result.lineCount, 200);
+  assert.include(result.text, "topic-0.md");
+  assert.include(result.text, "topic-199.md");
+  assert.notInclude(result.text, "topic-200.md");
+  assert.include(result.text, "exceeded the 200-line / 25 KB index cap");
 });
 
-it("parses YAML frontmatter headers and validates selected paths strictly", () => {
+it("parses YAML frontmatter including multiline folded scalars and validates selected paths strictly", () => {
   const parsed = MasterMemoryService.parseMemoryFrontmatter(
     [
       "---",
       "name: real-db-tests",
-      "description: Prefer real sqlite over mocks for integration tests",
+      "description: >",
+      "  Prefer real sqlite over mocks",
+      "  for integration tests",
       "type: feedback",
       "modified: 2026-11-20T00:00:00Z",
       "---",
       "Rule body here.",
     ].join("\n"),
-    "fallback",
+    {
+      relativePath: "memory/real-db-tests.md",
+      fullPath: "/tmp/master/memory/real-db-tests.md",
+      mtimeMs: 0,
+    },
   );
   assert.equal(parsed.name, "real-db-tests");
   assert.equal(parsed.type, "feedback");
   assert.equal(parsed.description, "Prefer real sqlite over mocks for integration tests");
-  assert.equal(parsed.modifiedIso, "2026-11-20T00:00:00Z");
+  assert.equal(parsed.modifiedAtMs, Date.parse("2026-11-20T00:00:00Z"));
 
   const allowed = new Set(["memory/a.md", "memory/b.md"]);
   assert.deepStrictEqual(
-    MasterMemoryService.parseSelectedMemoryPaths(
-      '["memory/a.md", "memory/hallucinated.md", "memory/a.md", "memory/b.md"]',
+    MasterMemoryService.validateSelectedMemoryPaths(
+      ["memory/a.md", "memory/hallucinated.md", "memory/a.md", "memory/b.md"],
       allowed,
     ),
     ["memory/a.md", "memory/b.md"],
@@ -81,7 +88,7 @@ it("enforces AutoDream 3 gates (volume, 24h interval, lock)", () => {
         lastDreamAt: "2026-11-30T00:00:00.000Z",
         eventsSinceDream: 10,
         completedThreadIds: [],
-        lock: { pid: 123, startedAt: "2026-12-02T11:50:00.000Z" },
+        lock: { pid: 123, startedAt: "2026-12-02T11:50:00.000Z", claimedThreadIds: [] },
       },
       nowMs,
     ),
@@ -92,43 +99,62 @@ it("enforces AutoDream 3 gates (volume, 24h interval, lock)", () => {
         lastDreamAt: "2026-11-30T00:00:00.000Z",
         eventsSinceDream: 5,
         completedThreadIds: [],
-        lock: { pid: 123, startedAt: "2026-12-02T09:00:00.000Z" },
+        lock: { pid: 123, startedAt: "2026-12-02T09:00:00.000Z", claimedThreadIds: [] },
       },
       nowMs,
     ),
   );
 });
 
-it.effect("deduplicates completed dispatched task thread IDs per dream cycle", () =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
-    const fs = yield* FileSystem.FileSystem;
-    const root = yield* fs.makeTempDirectoryScoped();
-    const memory = yield* MasterMemoryService.MasterMemoryService;
+it.effect(
+  "serializes concurrent AutoDream signals, makes lock acquisition mutually exclusive, and preserves in-flight completions",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const memory = yield* MasterMemoryService.MasterMemoryService;
 
-    // Completing the same dispatched thread twice in one cycle counts only once.
-    const s1 = yield* memory.recordDreamSignal(root, "thread-task-1");
-    const s2 = yield* memory.recordDreamSignal(root, "thread-task-1");
-    assert.equal(s1.eventsSinceDream, 1);
-    assert.equal(s2.eventsSinceDream, 1);
-    assert.deepEqual(s2.completedThreadIds, ["thread-task-1"]);
+      // 5 distinct threads finishing concurrently must not lose increments.
+      const taskIds = [
+        "thread-task-1",
+        "thread-task-2",
+        "thread-task-3",
+        "thread-task-4",
+        "thread-task-5",
+      ];
+      yield* Effect.all(
+        [
+          ...taskIds.map((id) => memory.recordDreamSignal(root, id)),
+          memory.recordDreamSignal(root, "thread-task-1"),
+        ],
+        { concurrency: "unbounded" },
+      );
 
-    for (const id of ["thread-task-2", "thread-task-3", "thread-task-4", "thread-task-5"]) {
-      yield* memory.recordDreamSignal(root, id);
-    }
-    const acquired = yield* memory.tryAcquireDreamLock(root);
-    assert.isTrue(acquired);
+      const afterSignals = yield* memory.readDreamState(root);
+      assert.equal(afterSignals.eventsSinceDream, 5);
+      assert.equal(afterSignals.completedThreadIds.length, 5);
 
-    yield* memory.completeDreamPass(root);
-    const reset = yield* memory.readDreamState(root);
-    assert.equal(reset.eventsSinceDream, 0);
-    assert.deepEqual(reset.completedThreadIds, []);
-    assert.isNull(reset.lock);
-  }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
+      // Two concurrent lock acquisitions must be mutually exclusive: exactly one true, one false.
+      const [firstLock, secondLock] = yield* Effect.all(
+        [memory.tryAcquireDreamLock(root), memory.tryAcquireDreamLock(root)],
+        { concurrency: "unbounded" },
+      );
+      assert.deepStrictEqual([firstLock, secondLock].toSorted(), [false, true]);
+
+      // A 6th task finishing while /dream is in progress must survive completeDreamPass.
+      yield* memory.recordDreamSignal(root, "thread-task-6");
+      yield* memory.completeDreamPass(root);
+
+      const afterDream = yield* memory.readDreamState(root);
+      assert.equal(afterDream.eventsSinceDream, 1);
+      assert.deepStrictEqual(afterDream.completedThreadIds, ["thread-task-6"]);
+      assert.isNull(afterDream.lock);
+    }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
 );
 
 it.effect(
-  "scans memory headers, recalls selected files via side-query, and skips alreadySurfaced",
+  "runs side-query recall through the real TextGeneration structured decoder and distinguishes empty vs unavailable",
   () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
@@ -138,14 +164,16 @@ it.effect(
       yield* fs.makeDirectory(path.join(root, "memory"), { recursive: true });
       yield* fs.writeFileString(
         path.join(root, "MEMORY.md"),
-        "- [feedback-tests.md](memory/feedback-tests.md) — Use real DB in integration tests\n",
+        "- [feedback-tests.md](memory/feedback-tests.md) - Use real DB in integration tests\n",
       );
       yield* fs.writeFileString(
         path.join(root, "memory", "feedback-tests.md"),
         [
           "---",
           "name: feedback-tests",
-          "description: Always run integration tests against real SQLite",
+          "description: >",
+          "  Always run integration tests",
+          "  against real SQLite",
           "type: feedback",
           "modified: 2026-11-20T00:00:00Z",
           "---",
@@ -156,12 +184,13 @@ it.effect(
       );
 
       let selectorCalls = 0;
-      const textGenLayer = Layer.mock(TextGeneration.TextGeneration)({
-        generateTranscriptionPostProcessing: () => {
-          selectorCalls += 1;
-          return Effect.succeed({ transcription: '["memory/feedback-tests.md"]' });
-        },
+      let nextRawReply = '{"paths": ["memory/feedback-tests.md"]}';
+      // Exercise the real TextGenerationOperations.fromRunner + decodeJsonReply contract.
+      const realTextGen = TextGenerationOperations.fromRunner("TestRunner", (request) => {
+        selectorCalls += 1;
+        return TextGenerationOperations.decodeJsonReply(request, "TestRunner", nextRawReply);
       });
+      const textGenLayer = Layer.succeed(TextGeneration.TextGeneration, realTextGen);
 
       const serviceLayer = MasterMemoryService.layer.pipe(
         Layer.provide(textGenLayer),
@@ -173,6 +202,10 @@ it.effect(
         const ctx = yield* memory.readMemoryContext(root);
         assert.include(ctx.memoryIndex, "feedback-tests.md");
         assert.equal(ctx.headers.length, 1);
+        assert.equal(
+          ctx.headers[0]?.description,
+          "Always run integration tests against real SQLite",
+        );
         assert.include(ctx.memoryManifest, "memory/feedback-tests.md [feedback");
 
         const threadId = ThreadId.make("thread-master-1");
@@ -185,10 +218,14 @@ it.effect(
           masterRoot: root,
           query: "Write integration tests for the new migration",
           modelSelection,
+          headers: ctx.headers,
         });
-        assert.include(firstRecall, "<recalled_memories>");
-        assert.include(firstRecall, "Never mock SQLite in integration tests.");
-        assert.include(firstRecall, "verify named files, symbols, or state before acting");
+        assert.equal(firstRecall.status, "recalled");
+        if (firstRecall.status === "recalled") {
+          assert.include(firstRecall.text, "<recalled_memories>");
+          assert.include(firstRecall.text, "Never mock SQLite in integration tests.");
+          assert.include(firstRecall.text, "verify named files, symbols, or state before acting");
+        }
         assert.equal(selectorCalls, 1);
 
         // Already surfaced in this thread: should not call selector again when no unseen files exist.
@@ -197,20 +234,35 @@ it.effect(
           masterRoot: root,
           query: "Another test question",
           modelSelection,
+          headers: ctx.headers,
         });
-        assert.equal(secondRecall, "");
+        assert.equal(secondRecall.status, "empty");
         assert.equal(selectorCalls, 1);
 
-        // Clearing surfaced (e.g. after /compact) allows recall again.
+        // Clearing surfaced (e.g. after /compact) allows recall again; test valid empty JSON reply.
         yield* memory.clearSurfaced(threadId);
-        const thirdRecall = yield* memory.recallForTurn({
+        nextRawReply = '{"paths": []}';
+        const emptyReply = yield* memory.recallForTurn({
           threadId,
           masterRoot: root,
-          query: "Run tests again",
+          query: "Unrelated question",
           modelSelection,
+          headers: ctx.headers,
         });
-        assert.include(thirdRecall, "Never mock SQLite");
+        assert.equal(emptyReply.status, "empty");
         assert.equal(selectorCalls, 2);
+
+        // Invalid structured output must report "unavailable" so caller can fall back to manifest.
+        nextRawReply = "not valid json at all";
+        const unavailableReply = yield* memory.recallForTurn({
+          threadId,
+          masterRoot: root,
+          query: "Another question",
+          modelSelection,
+          headers: ctx.headers,
+        });
+        assert.equal(unavailableReply.status, "unavailable");
+        assert.equal(selectorCalls, 3);
       }).pipe(Effect.provide(serviceLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

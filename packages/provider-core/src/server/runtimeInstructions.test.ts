@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   AGENT_FEEDBACK_INSTRUCTIONS,
+  buildMasterAssistantInstructions,
+  buildMasterAssistantInstructionSections,
   buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
@@ -221,5 +223,25 @@ describe("buildRuntimeInstructions", () => {
     assert.include(withCustomConstitution, "Never edit, overwrite, rename, or delete");
     assert.include(withCustomConstitution, "# Custom Constitution\nOnly orchestrate.");
     assert.notInclude(withCustomConstitution, "Three-tier orchestration");
+  });
+
+  it("chunks Master Constitution sections under Codex's 4,000-byte additionalContext entry cap", () => {
+    const encoder = new TextEncoder();
+    const policy = {
+      masterAssistant: {
+        path: "C:/Master",
+        constitutionPath: "C:/Master/constitution/CONSTITUTION.md",
+      },
+    };
+    const full = buildMasterAssistantInstructions(policy);
+    const sections = buildMasterAssistantInstructionSections(policy);
+    assert.isAbove(encoder.encode(full).length, 4_000);
+    assert.isAbove(sections.length, 1);
+    for (const section of sections) {
+      assert.isAtMost(encoder.encode(section).length, 3_600);
+    }
+    assert.equal(sections.join("\n"), full);
+    assert.notInclude(full, "<master_memory_index>");
+    assert.notInclude(full, "<master_memory_manifest>");
   });
 });

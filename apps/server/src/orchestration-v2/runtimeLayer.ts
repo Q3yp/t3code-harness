@@ -135,7 +135,6 @@ const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(ProjectStore.layer),
   Layer.provide(AgentWorkspaceService.layer),
   Layer.provide(MasterAssistantService.layerReadOnly),
-  Layer.provide(layerMasterMemoryProvided),
 );
 
 const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(

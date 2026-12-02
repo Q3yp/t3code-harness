@@ -132,6 +132,7 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Permanent threads (such as Master) cannot be archived. */
   readonly canArchive?: boolean;
+  readonly canDelete?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -347,13 +348,17 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    {
-      id: "delete",
-      label: resolve(msg("Delete", { $context: "verb, delete the thread" })),
-      destructive: true,
-      icon: "trash",
-      ...(state.canArchive === false ? { separatorBefore: true } : {}),
-    },
+    ...(state.canDelete !== false
+      ? [
+          {
+            id: "delete" as const,
+            label: resolve(msg("Delete", { $context: "verb, delete the thread" })),
+            destructive: true,
+            icon: "trash",
+            ...(state.canArchive === false ? { separatorBefore: true } : {}),
+          },
+        ]
+      : []),
   ];
   return state.canOperate
     ? items

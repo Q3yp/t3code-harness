@@ -118,10 +118,25 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface MasterMemorySelectionInput {
+  cwd: string;
+  prompt: string;
+  modelSelection: ModelSelection;
+  projectId?: ProjectId | null | undefined;
+}
+
+export interface MasterMemorySelectionResult {
+  paths: ReadonlyArray<string>;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;
+
+  readonly selectMasterMemoryPaths: (
+    input: MasterMemorySelectionInput,
+  ) => Effect.Effect<MasterMemorySelectionResult, TextGenerationError>;
 
   readonly generateCommitMessage: (
     input: CommitMessageGenerationInput,

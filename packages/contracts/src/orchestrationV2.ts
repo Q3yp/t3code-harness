@@ -4109,6 +4109,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     launchedByMaster: Schema.optional(Schema.Boolean),
   }),
   /**

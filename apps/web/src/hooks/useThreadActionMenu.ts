@@ -167,6 +167,7 @@ export function useThreadActionMenu(input: {
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       canArchive: !isPermanentMasterThread,
+      canDelete: !isPermanentMasterThread,
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();

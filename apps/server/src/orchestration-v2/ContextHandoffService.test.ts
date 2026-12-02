@@ -248,7 +248,7 @@ it.effect("caps the side chat context block without summarizing discarded parent
     });
     assert.include(dreamFraming, "/dream memory and documentation consolidation");
     assert.include(dreamFraming, "DREAM.md");
-    assert.include(dreamFraming, "MEMORY.md");
+    assert.include(dreamFraming, "memory or documentation");
 
     const multiFilePatch = ContextHandoffService.makeSideChatContext({
       parentThreadId,

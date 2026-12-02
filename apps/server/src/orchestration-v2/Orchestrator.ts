@@ -6363,7 +6363,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...thread,
           projectId: command.projectId,
-          worktreePath: null,
+          worktreePath:
+            command.worktreePath !== undefined ? command.worktreePath : thread.worktreePath,
           ...(command.launchedByMaster === true ? { launchedByMaster: true } : {}),
           updatedAt: now,
         },
@@ -6485,6 +6486,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const isSideChatFork = command.sideChat === true || command.sideChatKind !== undefined;
+    if (
+      !isSideChatFork &&
+      masterAssistant !== undefined &&
+      (yield* masterAssistant
+        .isMasterProject(sourceProjection.thread.projectId)
+        .pipe(Effect.orElseSucceed(() => false)))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "The permanent Master assistant thread cannot be forked into a second visible thread. Use a side chat (/btw or /dream) or launch a task thread in a target project instead.",
+      });
+    }
     // The fork would copy no worktree path and run in the project checkout.
     if (
       isSideChatFork &&
@@ -17011,6 +17026,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: deletion.threadId, cause }),
               ),
             );
+          if (
+            isListedThreadLineage(projection.thread.lineage) &&
+            masterAssistant !== undefined &&
+            (yield* masterAssistant
+              .isMasterProject(projection.thread.projectId)
+              .pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "The permanent Master assistant thread cannot be deleted.",
+            });
+          }
           return yield* mapDispatchError(command)(
             planThreadDeletion({
               command: deletion,

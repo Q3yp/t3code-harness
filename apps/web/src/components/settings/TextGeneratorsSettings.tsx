@@ -250,13 +250,26 @@ const STEPS = [msg("Connect", { $context: "wizard step" }), msg("Use it")] as co
 
 /** Text tasks a generator can write, in the order the settings pages show them. */
 const TASKS = [
-  { key: "textGenerationModelSelection", label: msg("Thread titles and other generated text") },
+  {
+    key: "textGenerationModelSelection",
+    label: msg("Thread titles and other generated text"),
+    optional: false,
+  },
   {
     key: "sourceControlWriterModelSelection",
     label: msg("Commit messages, pull requests, and branch names"),
+    optional: false,
   },
-  { key: "speechPostProcessingModelSelection", label: msg("Voice transcript cleanup") },
-  { key: "masterMemorySelectorModelSelection", label: msg("Master memory recall") },
+  {
+    key: "speechPostProcessingModelSelection",
+    label: msg("Voice transcript cleanup"),
+    optional: false,
+  },
+  {
+    key: "masterMemorySelectorModelSelection",
+    label: msg("Master memory recall"),
+    optional: true,
+  },
 ] as const;
 
 /**
@@ -499,6 +512,7 @@ function TextGeneratorWizard({
                     providers={providers}
                     settingKey={task.key}
                     label={messages(task.label)}
+                    optional={task.optional === true}
                   />
                 ))}
               </div>
@@ -542,16 +556,18 @@ function TextGenerationTaskPicker({
   providers,
   settingKey,
   label,
+  optional,
 }: {
   readonly environmentId: EnvironmentId;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settingKey: (typeof TASKS)[number]["key"];
   readonly label: string;
+  readonly optional: boolean;
 }) {
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const own = settings[settingKey];
-  // Source control and voice follow the text generation model until they get their own.
+  // Source control and voice follow the text generation model until they get their own; optional tasks are off when null.
   const selection = own ?? settings.textGenerationModelSelection;
   const targets = useTextGenerationTargets({
     environmentId,
@@ -595,7 +611,7 @@ function TextGenerationTaskPicker({
           </span>
         ) : own === null ? (
           <span className="text-xs text-muted-foreground">
-            <T>Follows the text generation model</T>
+            {optional ? <T>Off</T> : <T>Follows the text generation model</T>}
           </span>
         ) : null}
       </div>
