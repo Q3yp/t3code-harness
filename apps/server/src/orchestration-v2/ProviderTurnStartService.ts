@@ -1,5 +1,6 @@
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveMasterMemorySelectorModelSelection } from "@t3tools/shared/serverSettings";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -48,6 +49,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -435,6 +437,12 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const masterMemory = Option.getOrUndefined(
+      yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
+    );
+    const serverSettings = Option.getOrUndefined(
+      yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2528,6 +2536,35 @@ export const layer: Layer.Layer<
                     Effect.orElseSucceed(() => ""),
                   )
               : "";
+          if (
+            compact &&
+            masterMemory !== undefined &&
+            turnInput.runtimePolicy.masterAssistant !== undefined
+          ) {
+            yield* masterMemory.clearSurfaced(projection.thread.id);
+          }
+          const recalledMemories =
+            !compact &&
+            !slashCommand &&
+            masterMemory !== undefined &&
+            serverSettings !== undefined &&
+            turnInput.runtimePolicy.masterAssistant !== undefined &&
+            userText.trim().length > 0
+              ? yield* serverSettings.getSettings.pipe(
+                  Effect.map((settings) => resolveMasterMemorySelectorModelSelection(settings)),
+                  Effect.flatMap((selectorModel) =>
+                    selectorModel === null
+                      ? Effect.succeed("")
+                      : masterMemory.recallForTurn({
+                          threadId: projection.thread.id,
+                          masterRoot: turnInput.runtimePolicy.masterAssistant!.path,
+                          query: userText,
+                          modelSelection: selectorModel,
+                        }),
+                  ),
+                  Effect.orElseSucceed(() => ""),
+                )
+              : "";
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>
@@ -2537,7 +2574,13 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, dreamInstructions, restartNote]
+          const context = [
+            delivery.context,
+            sideChatContext,
+            dreamInstructions,
+            recalledMemories,
+            restartNote,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

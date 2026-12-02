@@ -1464,6 +1464,12 @@ export const ServerSettings = Schema.Struct({
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Custom folder for the fixed Master assistant; empty uses `<T3_HOME>/master`. */
   masterWorkspaceRoot: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Optional model for Master's side-query memory recall; null disables side-query recall and uses the header manifest. */
+  masterMemorySelectorModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** Enables automatic 3-gate background /dream memory consolidation for Master. */
+  masterAutoDreamEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
@@ -1959,6 +1965,8 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
   masterWorkspaceRoot: Schema.optionalKey(TrimmedString),
+  masterMemorySelectorModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  masterAutoDreamEnabled: Schema.optionalKey(Schema.Boolean),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),

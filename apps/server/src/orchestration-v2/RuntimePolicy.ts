@@ -19,6 +19,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentWorkspaceService from "../workspace/AgentWorkspaceService.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
+import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -148,9 +149,13 @@ export const layerFromProjectStore: Layer.Layer<
     const masterAssistantService = Option.getOrUndefined(
       yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
     );
+    const masterMemoryService = Option.getOrUndefined(
+      yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
+    );
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy } = serverSettings;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
@@ -228,6 +233,18 @@ export const layerFromProjectStore: Layer.Layer<
                 ),
               )
             : undefined;
+        const masterMemory =
+          isMasterAssistant && masterMemoryService !== undefined
+            ? yield* masterMemoryService
+                .readMemoryContext(cwd)
+                .pipe(Effect.orElseSucceed(() => undefined))
+            : undefined;
+        const hasSideQuerySelector =
+          isMasterAssistant &&
+          (yield* serverSettings.getSettings.pipe(
+            Effect.map((settings) => settings.masterMemorySelectorModelSelection !== null),
+            Effect.orElseSucceed(() => false),
+          ));
         const hasAgentWorkspaces =
           (agentWorkspaceCatalog !== undefined &&
             (agentWorkspaceCatalog.workspaces.length > 0 ||
@@ -249,6 +266,10 @@ export const layerFromProjectStore: Layer.Layer<
                         constitutionPath: masterConstitution.path,
                         constitution: masterConstitution.content,
                       }),
+                  ...(masterMemory?.memoryIndex ? { memoryIndex: masterMemory.memoryIndex } : {}),
+                  ...(!hasSideQuerySelector && masterMemory?.memoryManifest
+                    ? { memoryManifest: masterMemory.memoryManifest }
+                    : {}),
                 },
               }
             : {}),

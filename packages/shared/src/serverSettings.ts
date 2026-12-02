@@ -175,6 +175,19 @@ export function resolveSpeechPostProcessingModelSelection(
     : settings.textGenerationModelSelection;
 }
 
+/** Master memory side-query selector returns its configured usable model, or null when disabled. */
+export function resolveMasterMemorySelectorModelSelection(
+  settings: ServerSettings,
+  providers?: ReadonlyArray<ServerProvider>,
+): ModelSelection | null {
+  const selection = settings.masterMemorySelectorModelSelection;
+  return selection &&
+    isModelSelectionProviderEnabled(settings, selection) &&
+    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    ? selection
+    : null;
+}
+
 export interface PersistedServerObservabilitySettings {
   readonly otlpTracesUrl: string | undefined;
   readonly otlpMetricsUrl: string | undefined;
@@ -625,6 +638,12 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
+      : {}),
+    ...(patch.masterMemorySelectorModelSelection !== undefined
+      ? { masterMemorySelectorModelSelection: patch.masterMemorySelectorModelSelection }
+      : {}),
+    ...(patch.masterAutoDreamEnabled !== undefined
+      ? { masterAutoDreamEnabled: patch.masterAutoDreamEnabled }
       : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }

@@ -1,13 +1,13 @@
 import {
   CommandId,
   MessageId,
+  ThreadId,
   isListedThreadLineage,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
   type ProjectId,
-  type ThreadId,
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
@@ -21,7 +21,9 @@ import * as Stream from "effect/Stream";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
+import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -129,6 +131,12 @@ export const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const masterAssistant = Option.getOrUndefined(
     yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
+  );
+  const masterMemory = Option.getOrUndefined(
+    yield* Effect.serviceOption(MasterMemoryService.MasterMemoryService),
+  );
+  const serverSettings = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
   );
   const managedFolders = Option.getOrUndefined(
     yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders),
@@ -348,13 +356,120 @@ export const make = Effect.gen(function* () {
     return projection.value;
   });
 
+  const maybeTriggerAutoDream = Effect.fn("MasterAssistantRuntime.maybeTriggerAutoDream")(
+    function* (masterThreadId: ThreadId, triggerRunId: string) {
+      if (masterAssistant === undefined || masterMemory === undefined) return;
+      const enabled =
+        serverSettings === undefined
+          ? true
+          : yield* serverSettings.getSettings.pipe(
+              Effect.map((settings) => settings.masterAutoDreamEnabled),
+              Effect.orElseSucceed(() => true),
+            );
+      if (!enabled) return;
+
+      const masterRecords = yield* projections
+        .getThreadRecords(masterThreadId, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+        .pipe(Effect.option);
+      if (Option.isNone(masterRecords)) return;
+      const busy =
+        masterRecords.value.runs.some((run) =>
+          ["queued", "preparing", "starting", "running", "waiting"].includes(run.status),
+        ) || masterRecords.value.runtimeRequests.some((req) => req.status === "pending");
+      if (busy) return;
+
+      const masterRoot = yield* masterAssistant.masterRoot.pipe(
+        Effect.orElseSucceed(() => null as string | null),
+      );
+      if (masterRoot === null) return;
+      const acquired = yield* masterMemory.tryAcquireDreamLock(masterRoot);
+      if (!acquired) return;
+
+      const dreamThreadId = ThreadId.make(`thread:auto-dream:${triggerRunId}`);
+      const started = yield* Effect.gen(function* () {
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make(`command:master-auto-dream:fork:${triggerRunId}`),
+          sourceThreadId: masterThreadId,
+          targetThreadId: dreamThreadId,
+          sourcePoint: { type: "latest_stable" },
+          title: "AutoDream consolidation",
+          sideChat: true,
+          sideChatKind: "dream",
+          createdBy: "system",
+          creationSource: "server",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:master-auto-dream:prompt:${triggerRunId}`),
+          threadId: dreamThreadId,
+          messageId: MessageId.make(`message:master-auto-dream:prompt:${triggerRunId}`),
+          text: "Run an AutoDream 4-phase memory consolidation pass following DREAM.md. Review recent Master activity and tracked threads, update typed memory files under memory/ with YAML frontmatter, prune stale entries, and keep MEMORY.md under 140 lines. Never modify constitution/.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "system",
+          creationSource: "server",
+        });
+        return true;
+      }).pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            Effect.logWarning("Failed to start Master AutoDream consolidation pass", {
+              masterThreadId,
+              dreamThreadId,
+              cause: Cause.pretty(cause),
+            }).pipe(Effect.as(false)),
+        ),
+      );
+      if (!started) {
+        yield* masterMemory.releaseDreamLock(masterRoot);
+      }
+    },
+  );
+
   const handleRunTerminal = Effect.fn("MasterAssistantRuntime.handleRunTerminal")(function* (
     event: Extract<OrchestrationV2DomainEvent, { readonly type: "run.updated" }>,
   ) {
     const status = event.payload.status;
     if (status !== "completed" && status !== "failed") return;
+
+    const masterProjectId = yield* resolveMasterProjectId();
+    if (masterProjectId !== null && masterAssistant !== undefined && masterMemory !== undefined) {
+      const eventThread = yield* projections.getThread(event.threadId).pipe(Effect.option);
+      if (Option.isSome(eventThread) && eventThread.value.projectId === masterProjectId) {
+        const masterRoot = yield* masterAssistant.masterRoot.pipe(
+          Effect.orElseSucceed(() => null as string | null),
+        );
+        if (masterRoot !== null) {
+          if (eventThread.value.lineage.sideChatKind === "dream") {
+            if (status === "completed") {
+              yield* masterMemory.completeDreamPass(masterRoot);
+            } else {
+              yield* masterMemory.releaseDreamLock(masterRoot);
+            }
+            return;
+          }
+          if (status === "completed" && isListedThreadLineage(eventThread.value.lineage)) {
+            yield* masterMemory.recordDreamSignal(masterRoot);
+            yield* maybeTriggerAutoDream(eventThread.value.id, event.payload.id);
+          }
+        }
+        return;
+      }
+    }
+
     const projection = yield* loadTrackedThread(event.threadId);
     if (projection === null) return;
+
+    if (status === "completed" && masterAssistant !== undefined && masterMemory !== undefined) {
+      const masterRoot = yield* masterAssistant.masterRoot.pipe(
+        Effect.orElseSucceed(() => null as string | null),
+      );
+      if (masterRoot !== null) {
+        yield* masterMemory.recordDreamSignal(masterRoot);
+      }
+    }
 
     const { thread, messages } = projection;
     const link = yield* formatTargetLink(thread.id, thread.title);

@@ -69,6 +69,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as AgentWorkspaceService from "../workspace/AgentWorkspaceService.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
+import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 
@@ -125,11 +126,16 @@ const layerMasterAssistantProvided = MasterAssistantService.layer.pipe(
   Layer.provide(layerProjectService),
 );
 
+const layerMasterMemoryProvided = MasterMemoryService.layer.pipe(
+  Layer.provide(TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer))),
+);
+
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(layerWorkspaceFoldersProvided),
   Layer.provide(ProjectStore.layer),
   Layer.provide(AgentWorkspaceService.layer),
   Layer.provide(MasterAssistantService.layerReadOnly),
+  Layer.provide(layerMasterMemoryProvided),
 );
 
 const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
@@ -204,6 +210,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
       layerRuntimePolicyProvided,
+      layerMasterMemoryProvided,
       TurnItemPositionStore.layer,
       // The same instance as thread management's, which hands over send-time recreations.
       layerThreadWorktreeRestore,
@@ -456,6 +463,7 @@ export const layerProduction = Layer.mergeAll(
   layer,
   layerManagedProjectFoldersProvided,
   layerMasterAssistantProvided,
+  layerMasterMemoryProvided,
   layerThreadLaunchProvided,
   layerThreadImportProvided,
   layerScheduledTaskProvided,

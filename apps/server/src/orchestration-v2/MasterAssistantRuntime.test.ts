@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
+import * as MasterMemoryService from "../workspace/MasterMemoryService.ts";
 import * as MasterAssistantRuntime from "./MasterAssistantRuntime.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -438,5 +439,163 @@ it.effect(
 
       assert.equal(questionMsg?.notification?.outcome, "updated");
       assert.include(questionMsg?.text ?? "", "Should we deploy to staging or prod?");
+    }),
+);
+
+it.effect(
+  "triggers AutoDream /dream side-chat when gates pass and completes lock on dream finish",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-12-02T04:00:00.000Z");
+      const master = makeThread({
+        id: MASTER_THREAD_ID,
+        projectId: MASTER_PROJECT_ID,
+        title: "Master",
+      });
+      const dreamThreadId = ThreadId.make("thread:auto-dream:run-master-5");
+      const dreamThread = makeThread({
+        id: dreamThreadId,
+        projectId: MASTER_PROJECT_ID,
+        title: "AutoDream consolidation",
+        lineage: {
+          parentThreadId: MASTER_THREAD_ID,
+          relationshipToParent: "fork",
+          rootThreadId: MASTER_THREAD_ID,
+          sideChat: true,
+          sideChatKind: "dream",
+        },
+      });
+
+      const dispatched: Array<OrchestrationV2Command | OrchestrationV2ServerCommand> = [];
+      const pubsub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
+      let signals = 0;
+      let completedPasses = 0;
+
+      const layer = Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return {
+                commandId: command.commandId,
+                accepted: true,
+                replayed: false,
+                events: [],
+                threadId: "threadId" in command ? command.threadId : null,
+              } as never;
+            }),
+          streamDomainEvents: Stream.fromPubSub(pubsub),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          listActiveShellIndex: () => Effect.succeed([]),
+          getThread: (threadId) =>
+            threadId === MASTER_THREAD_ID
+              ? Effect.succeed(master)
+              : threadId === dreamThreadId
+                ? Effect.succeed(dreamThread)
+                : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
+          getThreadRecords: (threadId) =>
+            Effect.succeed({
+              thread: threadId === dreamThreadId ? dreamThread : master,
+              runs: [],
+              runAttempts: [],
+              nodes: [],
+              providerSessions: [],
+              providerThreads: [],
+              providerTurns: [],
+              runtimeRequests: [],
+              messages: [],
+              plans: [],
+              turnItems: [],
+              checkpointScopes: [],
+              checkpoints: [],
+              contextHandoffs: [],
+              contextTransfers: [],
+              subagents: [],
+            } as never),
+        }),
+        Layer.mock(MasterAssistantService.MasterAssistantService)({
+          masterRoot: Effect.succeed("/tmp/master"),
+          getMasterProjectId: Effect.succeedSome(MASTER_PROJECT_ID),
+          ensureMasterProject: Effect.succeed({
+            projectId: MASTER_PROJECT_ID,
+            workspaceRoot: "/tmp/master",
+          }),
+          isMasterProject: (projectId) => Effect.succeed(projectId === MASTER_PROJECT_ID),
+          isMasterPath: () => Effect.succeed(false),
+        }),
+        Layer.mock(MasterMemoryService.MasterMemoryService)({
+          recordDreamSignal: () =>
+            Effect.sync(() => {
+              signals += 1;
+              return { lastDreamAt: null, eventsSinceDream: signals, lock: null };
+            }),
+          tryAcquireDreamLock: () => Effect.succeed(signals >= 1),
+          completeDreamPass: () =>
+            Effect.sync(() => {
+              completedPasses += 1;
+            }),
+          releaseDreamLock: () => Effect.void,
+        }),
+      );
+
+      const runtime = yield* MasterAssistantRuntime.make.pipe(Effect.provide(layer));
+      yield* runtime.start();
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      const masterRun: OrchestrationV2Run = {
+        id: RunId.make("run-master-5"),
+        threadId: MASTER_THREAD_ID,
+        ordinal: 5,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        modelSelection: master.modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("msg-u-5"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+
+      yield* PubSub.publish(pubsub, {
+        id: EventId.make("evt-dream-1"),
+        threadId: MASTER_THREAD_ID,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        occurredAt: now,
+        type: "run.updated",
+        payload: masterRun,
+      });
+
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      yield* runtime.drain;
+
+      const forkCmd = dispatched.find((cmd) => cmd.type === "thread.fork");
+      assert.isDefined(forkCmd);
+      if (forkCmd?.type === "thread.fork") {
+        assert.equal(forkCmd.sourceThreadId, MASTER_THREAD_ID);
+        assert.equal(forkCmd.targetThreadId, dreamThreadId);
+        assert.equal(forkCmd.sideChatKind, "dream");
+      }
+
+      yield* PubSub.publish(pubsub, {
+        id: EventId.make("evt-dream-2"),
+        threadId: dreamThreadId,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        occurredAt: now,
+        type: "run.updated",
+        payload: { ...masterRun, id: RunId.make("run-dream-1"), threadId: dreamThreadId },
+      });
+
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      yield* runtime.drain;
+
+      assert.equal(completedPasses, 1);
     }),
 );

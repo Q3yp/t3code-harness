@@ -106,15 +106,26 @@ Keep each workflow concise, concrete, and updated from real outcomes.
   },
   {
     relativePath: "DREAM.md",
-    content: `# Dream Consolidation
+    content: `# Dream Consolidation (4-Phase Protocol)
 
-You are running a \`/dream\` side pass to consolidate memory and workflows in this folder.
+You are running a \`/dream\` consolidation pass in the Master folder. Never modify anything under \`constitution/\`.
 
-1. Review the handed-off conversation context (and optionally check recent threads via \`t3_thread_list\` / \`t3_thread_read\` if relevant).
-2. Distill durable facts, user patterns, prompt/brief lessons, and reusable agent roles into \`MEMORY.md\`, \`memory/\`, and \`USER.md\`.
-3. Capture or refine recurring multi-step orchestration patterns under \`workflows/\`.
-4. Deduplicate, prune outdated entries, and keep files crisp and easy to scan. Never write rules that contradict the immutable Master Constitution.
-5. Do not continue the main thread's active task; finish with a short summary of the files updated.
+## Phase 1: Orient
+- Inspect \`MEMORY.md\`, \`memory/\`, \`USER.md\`, and \`workflows/\` to see what is currently stored.
+
+## Phase 2: Gather Signal
+- Review the handed-off Master conversation context and recent Master-launched or active threads via \`t3_thread_list\` (\`allProjects: true\`) and \`t3_thread_read\`.
+- Extract durable signals: user corrections, preferences, recurring decisions, project/workspace changes, prompt-crafting lessons, and reusable custom agent roles. Skip derivable code/git facts and ephemeral debug logs.
+
+## Phase 3: Consolidate
+- Store or update durable memories in typed topic files under \`memory/*.md\` with YAML frontmatter (\`name\`, \`description\`, \`type\`: \`user\` | \`feedback\` | \`project\` | \`reference\` | \`agent\`, and \`modified\` ISO timestamp).
+- For \`feedback\` and \`project\` notes, record \`Why:\` and \`How to apply:\`. Convert relative dates ("yesterday", "next week") to absolute ISO dates.
+- Merge duplicates, resolve contradictions against live state, and refine repeatable multi-step patterns under \`workflows/\`.
+
+## Phase 4: Prune & Index
+- Remove dead or obsolete topic files and stale pointers.
+- Rebuild \`MEMORY.md\` strictly as a concise 1-line-per-entry index under 140 lines (startup loads only the first 200 lines / 25 KB).
+- Do not continue the main thread's active task; finish with a concise summary of files created, updated, or pruned.
 `,
   },
 ];

@@ -283,7 +283,7 @@ export function makeSideChatContext(input: {
 }): string {
   const framing =
     input.kind === "dream"
-      ? "You are running a /dream memory and documentation consolidation pass beside the main thread. Read DREAM.md in the working directory if it exists and follow it. Distill durable facts, user preferences, decisions, and lessons from this session (and recent related threads if helpful) into the workspace's memory and guidance files (such as MEMORY.md, memory/, USER.md, SOUL.md, or workspace docs). Prune stale or duplicate notes. Do not continue or redo the main thread's task; finish with a concise summary of what you changed."
+      ? "You are running a /dream memory and documentation consolidation pass beside the main thread. Read DREAM.md in the working directory if it exists and follow its 4 phases (Orient, Gather Signal, Consolidate, Prune & Index). Distill durable facts, user preferences, decisions, and lessons from this session and recent related threads into typed memory files under memory/ (with YAML frontmatter) and keep MEMORY.md as a concise index under 200 lines. Convert relative dates to absolute dates, resolve contradictions, prune stale or duplicate notes, and never edit read-only constitution/ files. Do not continue or redo the main thread's task; finish with a concise summary of what you changed."
       : "You are in a side chat beside the main thread. The main thread may still be running in the same worktree. Answer the user's questions; do not continue or redo the main thread's task.";
   const header = "Main thread activity since this side chat's starting point:";
   const truncated = "- Earlier items truncated.";
