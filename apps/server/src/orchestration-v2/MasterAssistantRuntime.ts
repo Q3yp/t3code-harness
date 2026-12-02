@@ -437,56 +437,27 @@ export const make = Effect.gen(function* () {
     const masterProjectId = yield* resolveMasterProjectId();
     if (masterProjectId !== null && masterAssistant !== undefined && masterMemory !== undefined) {
       const eventThread = yield* projections.getThread(event.threadId).pipe(Effect.option);
-      if (Option.isSome(eventThread)) {
+      if (Option.isSome(eventThread) && eventThread.value.projectId === masterProjectId) {
         const masterRoot = yield* masterAssistant.masterRoot.pipe(
           Effect.orElseSucceed(() => null as string | null),
         );
-        if (eventThread.value.projectId === masterProjectId) {
-          if (masterRoot !== null) {
-            if (eventThread.value.lineage.sideChatKind === "dream") {
-              if (status === "completed") {
-                yield* masterMemory.completeDreamPass(masterRoot);
-              } else {
-                yield* masterMemory.releaseDreamLock(masterRoot);
-              }
-              return;
+        if (masterRoot !== null) {
+          if (eventThread.value.lineage.sideChatKind === "dream") {
+            if (status === "completed") {
+              yield* masterMemory.completeDreamPass(masterRoot);
+            } else {
+              yield* masterMemory.releaseDreamLock(masterRoot);
             }
-            if (isListedThreadLineage(eventThread.value.lineage)) {
-              // Ordinary Master turns do not count toward AutoDream; they only serve as the idle check point.
-              if (status === "completed") {
-                yield* maybeTriggerAutoDream(eventThread.value.id, event.payload.id);
-              }
-              return;
+            return;
+          }
+          if (isListedThreadLineage(eventThread.value.lineage)) {
+            // Ordinary Master turns do not count toward AutoDream; they only serve as the idle check point.
+            if (status === "completed") {
+              yield* maybeTriggerAutoDream(eventThread.value.id, event.payload.id);
             }
           }
-          if (
-            eventThread.value.delegatedFrom == null &&
-            eventThread.value.lineage.relationshipToParent !== "subagent"
-          ) {
-            return;
-          }
         }
-        if (
-          status === "completed" &&
-          masterRoot !== null &&
-          (eventThread.value.delegatedFrom != null ||
-            eventThread.value.lineage.relationshipToParent === "subagent")
-        ) {
-          const canonicalMaster = yield* findCanonicalMasterThreadId(masterProjectId);
-          const isDirectMasterDelegate =
-            canonicalMaster !== null &&
-            (eventThread.value.delegatedFrom?.threadId === canonicalMaster.id ||
-              (eventThread.value.lineage.relationshipToParent === "subagent" &&
-                eventThread.value.lineage.parentThreadId === canonicalMaster.id));
-          if (isDirectMasterDelegate) {
-            yield* masterMemory.recordDreamSignal(masterRoot, eventThread.value.id);
-            yield* maybeTriggerAutoDream(canonicalMaster.id, event.payload.id);
-            return;
-          }
-          if (eventThread.value.projectId === masterProjectId) {
-            return;
-          }
-        }
+        return;
       }
     }
 

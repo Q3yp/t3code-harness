@@ -443,7 +443,7 @@ it.effect(
 );
 
 it.effect(
-  "counts only completed Master-dispatched tasks (not Master chat turns) and triggers AutoDream when idle",
+  "counts only top-level launchedByMaster threads (not Master chat turns or delegate_task subagents) and triggers AutoDream when idle",
   () =>
     Effect.gen(function* () {
       const now = DateTime.makeUnsafe("2026-12-02T04:00:00.000Z");
@@ -463,7 +463,7 @@ it.effect(
       const delegateThread = makeThread({
         id: delegateThreadId,
         projectId: WORK_PROJECT_ID,
-        title: "Delegated task",
+        title: "Delegated subagent",
         delegatedFrom: {
           environmentId: EnvironmentId.make("env-local"),
           threadId: MASTER_THREAD_ID,
@@ -475,7 +475,7 @@ it.effect(
           rootThreadId: MASTER_THREAD_ID,
         },
       });
-      const dreamThreadId = ThreadId.make("thread:auto-dream:run-master-after-tasks");
+      const dreamThreadId = ThreadId.make("thread:auto-dream:run-master-after-task");
       const dreamThread = makeThread({
         id: dreamThreadId,
         projectId: MASTER_PROJECT_ID,
@@ -576,8 +576,7 @@ it.effect(
                 lock: null,
               };
             }),
-          // Allow AutoDream only after both dispatched tasks have completed.
-          tryAcquireDreamLock: () => Effect.succeed(recordedTaskIds.length >= 2),
+          tryAcquireDreamLock: () => Effect.succeed(recordedTaskIds.length >= 1),
           completeDreamPass: () =>
             Effect.sync(() => {
               completedPasses += 1;
@@ -623,7 +622,21 @@ it.effect(
       assert.deepEqual(recordedTaskIds, []);
       assert.isUndefined(dispatched.find((cmd) => cmd.type === "thread.fork"));
 
-      // 2. Tracked top-level thread launched by Master completes -> records signal (does not trigger yet).
+      // 2. delegate_task / subagent children must NOT inflate the AutoDream counter.
+      yield* PubSub.publish(pubsub, {
+        id: EventId.make("evt-delegate-1"),
+        threadId: delegateThreadId,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        occurredAt: now,
+        type: "run.updated",
+        payload: makeCompletedRun("run-delegate-1", delegateThreadId),
+      });
+      yield* Effect.yieldNow;
+      yield* runtime.drain;
+      assert.deepEqual(recordedTaskIds, []);
+      assert.isUndefined(dispatched.find((cmd) => cmd.type === "thread.fork"));
+
+      // 3. Top-level thread launched by Master completes -> records signal (and sends steer to Master).
       yield* PubSub.publish(pubsub, {
         id: EventId.make("evt-tracked-1"),
         threadId: trackedThreadId,
@@ -636,18 +649,17 @@ it.effect(
       yield* runtime.drain;
       assert.deepEqual(recordedTaskIds, [trackedThreadId]);
 
-      // 3. Direct delegate_task child of Master completes -> records second signal, triggering AutoDream.
+      // 4. Master finishes reacting to the completion steer and goes idle -> AutoDream triggers.
       yield* PubSub.publish(pubsub, {
-        id: EventId.make("evt-delegate-1"),
-        threadId: delegateThreadId,
+        id: EventId.make("evt-master-idle"),
+        threadId: MASTER_THREAD_ID,
         providerInstanceId: PROVIDER_INSTANCE_ID,
         occurredAt: now,
         type: "run.updated",
-        payload: makeCompletedRun("run-master-after-tasks", delegateThreadId),
+        payload: makeCompletedRun("run-master-after-task", MASTER_THREAD_ID),
       });
       yield* Effect.yieldNow;
       yield* runtime.drain;
-      assert.deepEqual(recordedTaskIds, [trackedThreadId, delegateThreadId]);
 
       const forkCmd = dispatched.find((cmd) => cmd.type === "thread.fork");
       assert.isDefined(forkCmd);
@@ -657,7 +669,7 @@ it.effect(
         assert.equal(forkCmd.sideChatKind, "dream");
       }
 
-      // 4. Dream side-chat finishes -> completes lock and resets cycle.
+      // 5. Dream side-chat finishes -> completes lock and resets cycle.
       yield* PubSub.publish(pubsub, {
         id: EventId.make("evt-dream-2"),
         threadId: dreamThreadId,
