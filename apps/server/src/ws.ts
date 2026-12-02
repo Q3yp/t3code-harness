@@ -1205,6 +1205,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projects = yield* ProjectStore.ProjectStoreV2;
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const masterAssistant = Option.getOrUndefined(
+      yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
+    );
     let subagentThreadIds = new Set<string>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
       shouldPublishShellApplicationEvent(stored, subagentThreadIds);
@@ -1226,6 +1229,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       },
     );
     const loadSnapshot = Effect.fn("ws.orchestrationV2.loadShellSnapshot")(function* () {
+      const masterProjectId =
+        masterAssistant === undefined
+          ? null
+          : Option.getOrNull(
+              yield* masterAssistant.getMasterProjectId.pipe(
+                Effect.orElseSucceed(() => Option.none()),
+              ),
+            );
+      const keepProjectIds = masterProjectId === null ? undefined : new Set([masterProjectId]);
       const forSubscriber = yield* loadSubscriberShellSnapshot({
         sql,
         listShellIndex: threadManagement.listActiveShellIndex(),
@@ -1239,6 +1251,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         options: {
           omitIdleSubagents: input.omitIdleSubagents === true,
           omitOlderSettled: input.omitOlderSettled === true,
+          keepProjectIds,
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;

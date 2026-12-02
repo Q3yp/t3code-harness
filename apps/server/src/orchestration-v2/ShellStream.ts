@@ -266,6 +266,7 @@ function omitOlderSettledShellsWith(
     readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
     readonly snapshotSequence: number;
     readonly now: DateTime.Utc;
+    readonly keepProjectIds?: ReadonlySet<ProjectId> | undefined;
   },
   facts: Pick<
     ShellTrimFacts,
@@ -281,6 +282,7 @@ function omitOlderSettledShellsWith(
   const threads = input.threads.filter(
     (thread) =>
       !isOlderSettledThreadShell(thread, beforeMs) ||
+      input.keepProjectIds?.has(thread.projectId) === true ||
       thread.pinnedAt != null ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
       isLiveSubagentShell(thread) ||
@@ -347,6 +349,7 @@ export function omitOlderSettledShells(input: {
 interface ShellSubscriberOptions {
   readonly omitIdleSubagents: boolean;
   readonly omitOlderSettled: boolean;
+  readonly keepProjectIds?: ReadonlySet<ProjectId> | undefined;
 }
 
 function trimShellSnapshot(
@@ -359,7 +362,12 @@ function trimShellSnapshot(
     : base.threads;
   if (!options.omitOlderSettled) return { ...base, threads };
   const older = omitOlderSettledShellsWith(
-    { threads, snapshotSequence: base.snapshotSequence, now: options.now },
+    {
+      threads,
+      snapshotSequence: base.snapshotSequence,
+      now: options.now,
+      keepProjectIds: options.keepProjectIds,
+    },
     facts,
   );
   return { ...base, threads: older.threads, olderSettled: older.olderSettled };
@@ -396,6 +404,7 @@ function shellSubscriberThreadIds(
       : !options.omitOlderSettled ||
           beforeMs === undefined ||
           !isOlderSettledThreadShell(entry, beforeMs) ||
+          options.keepProjectIds?.has(entry.projectId) === true ||
           entry.pinnedAt != null ||
           entry.snoozedUntil != null ||
           entry.mayBeLive ||

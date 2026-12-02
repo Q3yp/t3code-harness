@@ -49,25 +49,17 @@ const DEFAULT_MASTER_FILES: ReadonlyArray<{
     relativePath: "AGENTS.md",
     content: `# Master Assistant
 
-You are the user's persistent personal assistant inside T3 Code.
+The server injects the immutable Master Constitution on every turn. This file holds local operating notes that refine how you work without contradicting that Constitution.
 
 ## Operating Files
 
-- \`SOUL.md\`: identity, communication tone, and core principles.
-- \`USER.md\`: durable preferences, context, and workflows about the user.
-- \`MEMORY.md\` & \`memory/\`: durable cross-domain memory and topic notes.
-- \`DREAM.md\`: rules used during \`/dream\` memory consolidation passes.
+- \`SOUL.md\`: communication tone and style preferences.
+- \`USER.md\`: durable facts, preferences, working patterns, and decision habits about the user.
+- \`MEMORY.md\` & \`memory/\`: durable cross-project memory, project/workspace maps, prompt & orchestration lessons, and reusable custom agent role cards.
+- \`workflows/\`: repeatable multi-step orchestration SOPs you refine over time.
+- \`DREAM.md\`: consolidation guide for \`/dream\` passes.
 
-Read these files when relevant, and keep them concise and accurate.
-
-## Routing & Delegation
-
-1. Answer quick questions, planning, triage, and light synthesis directly in this thread.
-2. For substantive work in a domain or codebase:
-   - Check \`t3_project_list\` and \`t3_thread_list\` (\`allProjects: true\`) to see if a relevant active thread already exists.
-   - Continue an active thread with \`t3_thread_send\`, or launch a new visible top-level thread with \`t3_thread_launch\` (always passing a target \`projectId\`, \`workspace\` from \`<agent_workspaces>\`, or \`scratch: true\`; never call \`create_threads\` from Master).
-   - Always include the clickable thread \`link\` in your reply so the user can inspect or take over anytime.
-3. Keep this Master thread rooted in this folder; do not switch its own working root with \`workspace_activate\`.
+Read these files when relevant, keep them concise and evidence-backed, and prune stale entries.
 `,
   },
   {
@@ -91,19 +83,28 @@ Record durable facts, preferred tools, communication preferences, and recurring 
     relativePath: "MEMORY.md",
     content: `# Memory
 
-Durable cross-project facts, decisions, ongoing themes, and links to deeper notes under \`memory/\`.
+Durable cross-project facts, workspace maps, prompt & agent orchestration lessons, reusable custom agent roles, and links to deeper notes under \`memory/\`.
+`,
+  },
+  {
+    relativePath: "workflows/README.md",
+    content: `# Master Workflows
+
+Store repeatable multi-step orchestration SOPs here (for example: scout with \`delegate_task\` -> draft brief and launch/continue a project thread -> verify with an independent review agent -> synthesize for the user).
+
+Keep each workflow concise, concrete, and updated from real outcomes.
 `,
   },
   {
     relativePath: "DREAM.md",
     content: `# Dream Consolidation
 
-You are running a \`/dream\` side pass to consolidate memory and assistant documents in this workspace.
+You are running a \`/dream\` side pass to consolidate memory and workflows in this folder.
 
 1. Review the handed-off conversation context (and optionally check recent threads via \`t3_thread_list\` / \`t3_thread_read\` if relevant).
-2. Distill durable facts, preferences, decisions, and recurring lessons into \`MEMORY.md\`, \`memory/\`, and \`USER.md\`.
-3. Deduplicate, prune outdated entries, and keep files crisp and easy to scan.
-4. Only adjust \`SOUL.md\` or \`AGENTS.md\` when the user explicitly asked for a behavioral change or a clear pattern warrants it.
+2. Distill durable facts, user patterns, prompt/brief lessons, and reusable agent roles into \`MEMORY.md\`, \`memory/\`, and \`USER.md\`.
+3. Capture or refine recurring multi-step orchestration patterns under \`workflows/\`.
+4. Deduplicate, prune outdated entries, and keep files crisp and easy to scan. Never write rules that contradict the immutable Master Constitution.
 5. Do not continue the main thread's active task; finish with a short summary of the files updated.
 `,
   },
@@ -113,6 +114,7 @@ export class MasterAssistantService extends Context.Service<
   MasterAssistantService,
   {
     readonly masterRoot: Effect.Effect<string>;
+    readonly getMasterProjectId: Effect.Effect<Option.Option<ProjectId>>;
     readonly ensureMasterProject: Effect.Effect<
       { readonly projectId: ProjectId; readonly workspaceRoot: string },
       MasterAssistantError
@@ -193,9 +195,11 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
     yield* fileSystem
       .makeDirectory(workspaceRoot, { recursive: true })
       .pipe(Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })));
-    yield* fileSystem
-      .makeDirectory(path.join(workspaceRoot, "memory"), { recursive: true })
-      .pipe(Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })));
+    for (const dirName of ["memory", "workflows"]) {
+      yield* fileSystem
+        .makeDirectory(path.join(workspaceRoot, dirName), { recursive: true })
+        .pipe(Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })));
+    }
     for (const file of DEFAULT_MASTER_FILES) {
       const fullPath = path.join(workspaceRoot, file.relativePath);
       const exists = yield* fileSystem.exists(fullPath).pipe(Effect.orElseSucceed(() => false));
@@ -205,6 +209,25 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
         .pipe(Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })));
     }
   });
+
+  const getMasterProjectId: MasterAssistantService["Service"]["getMasterProjectId"] = Effect.gen(
+    function* () {
+      const root = yield* masterRoot;
+      if (projectStore !== undefined) {
+        return yield* projectStore.findActiveByWorkspaceRoot(root).pipe(
+          Effect.map(Option.map((project) => project.projectId)),
+          Effect.orElseSucceed(() => Option.none<ProjectId>()),
+        );
+      }
+      if (projects !== undefined) {
+        return yield* projects.getByWorkspaceRoot(root).pipe(
+          Effect.map(Option.map((project) => project.id)),
+          Effect.orElseSucceed(() => Option.none<ProjectId>()),
+        );
+      }
+      return Option.none<ProjectId>();
+    },
+  );
 
   const ensureMasterProject: MasterAssistantService["Service"]["ensureMasterProject"] = Effect.gen(
     function* () {
@@ -280,6 +303,7 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
 
   return MasterAssistantService.of({
     masterRoot,
+    getMasterProjectId,
     ensureMasterProject,
     isMasterProject,
     isMasterPath,

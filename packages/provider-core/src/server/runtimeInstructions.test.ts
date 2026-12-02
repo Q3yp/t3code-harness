@@ -191,8 +191,12 @@ describe("buildRuntimeInstructions", () => {
       },
     });
     assert.include(withMaster, "<master_assistant>");
+    assert.include(withMaster, "Immutable Master Constitution");
     assert.include(withMaster, "/home/user/.t3/master");
+    assert.include(withMaster, "Non-execution boundary");
     assert.include(withMaster, "t3_thread_launch");
+    assert.include(withMaster, "delegate_task");
+    assert.include(withMaster, "workflows/");
     assert.include(withMaster, "</master_assistant>");
     assert.notInclude(single, "<master_assistant>");
   });

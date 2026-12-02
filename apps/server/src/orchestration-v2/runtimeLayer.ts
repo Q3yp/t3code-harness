@@ -274,6 +274,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       layerProviderSwitchServiceProvided,
       layerRunExecutionServiceProvided,
       ThreadForkService.layer,
+      MasterAssistantService.layerReadOnly,
     ),
   ),
 );

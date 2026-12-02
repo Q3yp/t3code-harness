@@ -130,6 +130,8 @@ export interface ThreadActionMenuState {
   readonly canContinueElsewhere?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Permanent threads (such as Master) cannot be archived. */
+  readonly canArchive?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -334,18 +336,23 @@ export function buildThreadActionMenuItems(
       ],
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
-    {
-      id: "archive",
-      label: resolve(msg("Archive thread")),
-      icon: "archive",
-      disabled: state.isRunning,
-      separatorBefore: true,
-    },
+    ...(state.canArchive !== false
+      ? [
+          {
+            id: "archive" as const,
+            label: resolve(msg("Archive thread")),
+            icon: "archive",
+            disabled: state.isRunning,
+            separatorBefore: true,
+          },
+        ]
+      : []),
     {
       id: "delete",
       label: resolve(msg("Delete", { $context: "verb, delete the thread" })),
       destructive: true,
       icon: "trash",
+      ...(state.canArchive === false ? { separatorBefore: true } : {}),
     },
   ];
   return state.canOperate

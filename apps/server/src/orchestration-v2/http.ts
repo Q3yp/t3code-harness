@@ -4,6 +4,7 @@ import {
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -23,6 +24,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as MasterAssistantService from "../workspace/MasterAssistantService.ts";
 import {
   buildBoundedThreadProjection,
   decodeThreadHistoryCursor,
@@ -63,6 +65,9 @@ export const layer = HttpApiBuilder.group(
     const sql = yield* SqlClient.SqlClient;
     const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const masterAssistant = Option.getOrUndefined(
+      yield* Effect.serviceOption(MasterAssistantService.MasterAssistantService),
+    );
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
@@ -88,6 +93,15 @@ export const layer = HttpApiBuilder.group(
         readonly omitIdleSubagents: boolean;
         readonly omitOlderSettled: boolean;
       }) {
+        const masterProjectId =
+          masterAssistant === undefined
+            ? null
+            : Option.getOrNull(
+                yield* masterAssistant.getMasterProjectId.pipe(
+                  Effect.orElseSucceed(() => Option.none()),
+                ),
+              );
+        const keepProjectIds = masterProjectId === null ? undefined : new Set([masterProjectId]);
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
           listShellIndex: threadManagement.listActiveShellIndex(),
@@ -98,7 +112,7 @@ export const layer = HttpApiBuilder.group(
             }),
           listProjects: projectStore.listShells(),
           latestSequence: applicationEvents.latestApplicationSequence,
-          options,
+          options: { ...options, keepProjectIds },
         });
         const projects = yield* enrichProjectShells(snapshot.projects);
         return { ...snapshot, projects, projectIdentities: projectIdentitiesDigest(projects) };

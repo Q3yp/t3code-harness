@@ -97,10 +97,19 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       assert.isTrue(yield* master.isMasterProject(first.projectId));
       assert.isTrue(yield* master.isMasterPath(first.workspaceRoot));
 
-      for (const file of ["AGENTS.md", "SOUL.md", "USER.md", "MEMORY.md", "DREAM.md"]) {
+      for (const file of [
+        "AGENTS.md",
+        "SOUL.md",
+        "USER.md",
+        "MEMORY.md",
+        "DREAM.md",
+        "workflows/README.md",
+      ]) {
         assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, file)));
       }
       assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, "memory")));
+      assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, "workflows")));
+      assert.deepStrictEqual(yield* master.getMasterProjectId, Option.some(first.projectId));
 
       // Custom user content must never be overwritten on subsequent ensures.
       const soulPath = path.join(first.workspaceRoot, "SOUL.md");

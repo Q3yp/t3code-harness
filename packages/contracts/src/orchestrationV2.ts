@@ -1566,6 +1566,10 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       childThreadId: Schema.optional(ThreadId),
     }),
     Schema.Struct({
+      kind: Schema.Literal("master_thread"),
+      childThreadId: ThreadId,
+    }),
+    Schema.Struct({
       kind: Schema.Literal("background_task"),
       work: Schema.Literal("subagent"),
       childThreadId: Schema.optional(ThreadId),
@@ -4098,6 +4102,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+  }),
+  /** Server-only reassignment of a thread to another project (e.g. moving stranded Master threads out). */
+  Schema.Struct({
+    type: Schema.Literal("thread.project.reassign"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+    launchedByMaster: Schema.optional(Schema.Boolean),
   }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push

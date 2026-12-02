@@ -11,6 +11,7 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  isListedThreadLineage,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -127,19 +128,22 @@ export function useThreadActionMenu(input: {
     if (!thread) return null;
     const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
-    const supports = {
-      settlement: configLoaded,
-      autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
-      snooze: configLoaded,
-      pinning: configLoaded,
-      titleRegeneration: configLoaded,
-    };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const threadProject = projects.find(
       (candidate) =>
         candidate.environmentId === threadRef.environmentId && candidate.id === thread.projectId,
     );
     const isMasterThreadProject = threadProject?.isMaster === true;
+    const isPermanentMasterThread = isMasterThreadProject && isListedThreadLineage(thread.lineage);
+    const supports = {
+      settlement: configLoaded && !isPermanentMasterThread,
+      autoSettleOptOut:
+        readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId) &&
+        !isPermanentMasterThread,
+      snooze: configLoaded && !isPermanentMasterThread,
+      pinning: configLoaded && !isPermanentMasterThread,
+      titleRegeneration: configLoaded,
+    };
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
@@ -162,6 +166,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      canArchive: !isPermanentMasterThread,
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
