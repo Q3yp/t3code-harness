@@ -42,6 +42,7 @@ export interface MemoryIndexResult {
 export interface MasterDreamState {
   readonly lastDreamAt: string | null;
   readonly eventsSinceDream: number;
+  readonly completedThreadIds: ReadonlyArray<string>;
   readonly lock: {
     readonly pid: number;
     readonly startedAt: string;
@@ -284,18 +285,26 @@ export function shouldTriggerAutoDream(state: MasterDreamState, nowMs: number): 
 const DEFAULT_DREAM_STATE: MasterDreamState = {
   lastDreamAt: null,
   eventsSinceDream: 0,
+  completedThreadIds: [],
   lock: null,
 };
 
 function parseDreamState(raw: string): MasterDreamState {
   try {
     const parsed = JSON.parse(raw) as Partial<MasterDreamState>;
+    const completedThreadIds = Array.isArray(parsed.completedThreadIds)
+      ? parsed.completedThreadIds.filter(
+          (value): value is string => typeof value === "string" && value.trim().length > 0,
+        )
+      : [];
+    const parsedEvents =
+      typeof parsed.eventsSinceDream === "number" && Number.isFinite(parsed.eventsSinceDream)
+        ? Math.max(0, Math.floor(parsed.eventsSinceDream))
+        : 0;
     return {
       lastDreamAt: typeof parsed.lastDreamAt === "string" ? parsed.lastDreamAt : null,
-      eventsSinceDream:
-        typeof parsed.eventsSinceDream === "number" && Number.isFinite(parsed.eventsSinceDream)
-          ? Math.max(0, Math.floor(parsed.eventsSinceDream))
-          : 0,
+      eventsSinceDream: Math.max(parsedEvents, completedThreadIds.length),
+      completedThreadIds,
       lock:
         parsed.lock !== null &&
         typeof parsed.lock === "object" &&
@@ -329,7 +338,10 @@ export class MasterMemoryService extends Context.Service<
     }) => Effect.Effect<string>;
     readonly clearSurfaced: (threadId: ThreadId) => Effect.Effect<void>;
     readonly readDreamState: (masterRoot: string) => Effect.Effect<MasterDreamState>;
-    readonly recordDreamSignal: (masterRoot: string) => Effect.Effect<MasterDreamState>;
+    readonly recordDreamSignal: (
+      masterRoot: string,
+      completedThreadId?: string,
+    ) => Effect.Effect<MasterDreamState>;
     readonly tryAcquireDreamLock: (masterRoot: string) => Effect.Effect<boolean>;
     readonly completeDreamPass: (masterRoot: string) => Effect.Effect<void>;
     readonly releaseDreamLock: (masterRoot: string) => Effect.Effect<void>;
@@ -521,11 +533,19 @@ const make = Effect.gen(function* () {
 
   const recordDreamSignal: MasterMemoryService["Service"]["recordDreamSignal"] = Effect.fn(
     "MasterMemoryService.recordDreamSignal",
-  )(function* (masterRoot) {
+  )(function* (masterRoot, completedThreadId) {
     const current = yield* readDreamState(masterRoot);
+    if (completedThreadId !== undefined && current.completedThreadIds.includes(completedThreadId)) {
+      return current;
+    }
+    const nextCompletedIds =
+      completedThreadId === undefined
+        ? current.completedThreadIds
+        : [...current.completedThreadIds, completedThreadId];
     const next: MasterDreamState = {
       ...current,
       eventsSinceDream: current.eventsSinceDream + 1,
+      completedThreadIds: nextCompletedIds,
     };
     yield* writeDreamState(masterRoot, next);
     return next;
@@ -553,6 +573,7 @@ const make = Effect.gen(function* () {
     yield* writeDreamState(masterRoot, {
       lastDreamAt: DateTime.formatIso(now),
       eventsSinceDream: 0,
+      completedThreadIds: [],
       lock: null,
     });
   });

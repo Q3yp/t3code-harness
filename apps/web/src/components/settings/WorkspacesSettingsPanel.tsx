@@ -487,7 +487,7 @@ function MasterAutoDreamRow() {
       settingKeys={["masterAutoDreamEnabled"]}
       title={gt("Automatic memory consolidation")}
       description={gt(
-        "Automatically run a background 4-phase /dream pass when Master is idle after 24 hours and 5 completed sessions.",
+        "Automatically run a background 4-phase /dream pass when Master is idle after 24 hours and 5 completed dispatched tasks.",
       )}
       control={
         <Switch

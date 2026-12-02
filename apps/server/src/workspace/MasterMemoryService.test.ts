@@ -54,19 +54,24 @@ it("enforces AutoDream 3 gates (volume, 24h interval, lock)", () => {
   const nowMs = Date.parse("2026-12-02T12:00:00.000Z");
   assert.isFalse(
     MasterMemoryService.shouldTriggerAutoDream(
-      { lastDreamAt: null, eventsSinceDream: 4, lock: null },
+      { lastDreamAt: null, eventsSinceDream: 4, completedThreadIds: [], lock: null },
       nowMs,
     ),
   );
   assert.isTrue(
     MasterMemoryService.shouldTriggerAutoDream(
-      { lastDreamAt: null, eventsSinceDream: 5, lock: null },
+      { lastDreamAt: null, eventsSinceDream: 5, completedThreadIds: [], lock: null },
       nowMs,
     ),
   );
   assert.isFalse(
     MasterMemoryService.shouldTriggerAutoDream(
-      { lastDreamAt: "2026-12-02T01:00:00.000Z", eventsSinceDream: 10, lock: null },
+      {
+        lastDreamAt: "2026-12-02T01:00:00.000Z",
+        eventsSinceDream: 10,
+        completedThreadIds: [],
+        lock: null,
+      },
       nowMs,
     ),
   );
@@ -75,6 +80,7 @@ it("enforces AutoDream 3 gates (volume, 24h interval, lock)", () => {
       {
         lastDreamAt: "2026-11-30T00:00:00.000Z",
         eventsSinceDream: 10,
+        completedThreadIds: [],
         lock: { pid: 123, startedAt: "2026-12-02T11:50:00.000Z" },
       },
       nowMs,
@@ -85,12 +91,41 @@ it("enforces AutoDream 3 gates (volume, 24h interval, lock)", () => {
       {
         lastDreamAt: "2026-11-30T00:00:00.000Z",
         eventsSinceDream: 5,
+        completedThreadIds: [],
         lock: { pid: 123, startedAt: "2026-12-02T09:00:00.000Z" },
       },
       nowMs,
     ),
   );
 });
+
+it.effect("deduplicates completed dispatched task thread IDs per dream cycle", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const memory = yield* MasterMemoryService.MasterMemoryService;
+
+    // Completing the same dispatched thread twice in one cycle counts only once.
+    const s1 = yield* memory.recordDreamSignal(root, "thread-task-1");
+    const s2 = yield* memory.recordDreamSignal(root, "thread-task-1");
+    assert.equal(s1.eventsSinceDream, 1);
+    assert.equal(s2.eventsSinceDream, 1);
+    assert.deepEqual(s2.completedThreadIds, ["thread-task-1"]);
+
+    for (const id of ["thread-task-2", "thread-task-3", "thread-task-4", "thread-task-5"]) {
+      yield* memory.recordDreamSignal(root, id);
+    }
+    const acquired = yield* memory.tryAcquireDreamLock(root);
+    assert.isTrue(acquired);
+
+    yield* memory.completeDreamPass(root);
+    const reset = yield* memory.readDreamState(root);
+    assert.equal(reset.eventsSinceDream, 0);
+    assert.deepEqual(reset.completedThreadIds, []);
+    assert.isNull(reset.lock);
+  }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
+);
 
 it.effect(
   "scans memory headers, recalls selected files via side-query, and skips alreadySurfaced",

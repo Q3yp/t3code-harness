@@ -443,7 +443,7 @@ it.effect(
 );
 
 it.effect(
-  "triggers AutoDream /dream side-chat when gates pass and completes lock on dream finish",
+  "counts only completed Master-dispatched tasks (not Master chat turns) and triggers AutoDream when idle",
   () =>
     Effect.gen(function* () {
       const now = DateTime.makeUnsafe("2026-12-02T04:00:00.000Z");
@@ -452,7 +452,30 @@ it.effect(
         projectId: MASTER_PROJECT_ID,
         title: "Master",
       });
-      const dreamThreadId = ThreadId.make("thread:auto-dream:run-master-5");
+      const trackedThreadId = ThreadId.make("thread-dispatched-1");
+      const trackedThread = makeThread({
+        id: trackedThreadId,
+        projectId: WORK_PROJECT_ID,
+        title: "Launched work thread",
+        launchedByMaster: true,
+      });
+      const delegateThreadId = ThreadId.make("thread-delegate-1");
+      const delegateThread = makeThread({
+        id: delegateThreadId,
+        projectId: WORK_PROJECT_ID,
+        title: "Delegated task",
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("env-local"),
+          threadId: MASTER_THREAD_ID,
+          title: "Master",
+        },
+        lineage: {
+          parentThreadId: MASTER_THREAD_ID,
+          relationshipToParent: "subagent",
+          rootThreadId: MASTER_THREAD_ID,
+        },
+      });
+      const dreamThreadId = ThreadId.make("thread:auto-dream:run-master-after-tasks");
       const dreamThread = makeThread({
         id: dreamThreadId,
         projectId: MASTER_PROJECT_ID,
@@ -466,9 +489,16 @@ it.effect(
         },
       });
 
+      const threadsById = new Map<ThreadId, OrchestrationV2AppThread>([
+        [MASTER_THREAD_ID, master],
+        [trackedThreadId, trackedThread],
+        [delegateThreadId, delegateThread],
+        [dreamThreadId, dreamThread],
+      ]);
+
       const dispatched: Array<OrchestrationV2Command | OrchestrationV2ServerCommand> = [];
       const pubsub = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
-      let signals = 0;
+      const recordedTaskIds: Array<string> = [];
       let completedPasses = 0;
 
       const layer = Layer.mergeAll(
@@ -487,16 +517,24 @@ it.effect(
           streamDomainEvents: Stream.fromPubSub(pubsub),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          listActiveShellIndex: () => Effect.succeed([]),
-          getThread: (threadId) =>
-            threadId === MASTER_THREAD_ID
-              ? Effect.succeed(master)
-              : threadId === dreamThreadId
-                ? Effect.succeed(dreamThread)
-                : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId })),
-          getThreadRecords: (threadId) =>
-            Effect.succeed({
-              thread: threadId === dreamThreadId ? dreamThread : master,
+          listActiveShellIndex: () =>
+            Effect.succeed([
+              {
+                id: MASTER_THREAD_ID,
+                projectId: MASTER_PROJECT_ID,
+                lineage: master.lineage,
+              } as never,
+            ]),
+          getThread: (threadId) => {
+            const found = threadsById.get(threadId);
+            return found
+              ? Effect.succeed(found)
+              : Effect.fail(new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId }));
+          },
+          getThreadRecords: (threadId) => {
+            const found = threadsById.get(threadId) ?? master;
+            return Effect.succeed({
+              thread: found,
               runs: [],
               runAttempts: [],
               nodes: [],
@@ -512,7 +550,8 @@ it.effect(
               contextHandoffs: [],
               contextTransfers: [],
               subagents: [],
-            } as never),
+            } as never);
+          },
         }),
         Layer.mock(MasterAssistantService.MasterAssistantService)({
           masterRoot: Effect.succeed("/tmp/master"),
@@ -525,12 +564,20 @@ it.effect(
           isMasterPath: () => Effect.succeed(false),
         }),
         Layer.mock(MasterMemoryService.MasterMemoryService)({
-          recordDreamSignal: () =>
+          recordDreamSignal: (_root, completedThreadId) =>
             Effect.sync(() => {
-              signals += 1;
-              return { lastDreamAt: null, eventsSinceDream: signals, lock: null };
+              if (completedThreadId && !recordedTaskIds.includes(completedThreadId)) {
+                recordedTaskIds.push(completedThreadId);
+              }
+              return {
+                lastDreamAt: null,
+                eventsSinceDream: recordedTaskIds.length,
+                completedThreadIds: [...recordedTaskIds],
+                lock: null,
+              };
             }),
-          tryAcquireDreamLock: () => Effect.succeed(signals >= 1),
+          // Allow AutoDream only after both dispatched tasks have completed.
+          tryAcquireDreamLock: () => Effect.succeed(recordedTaskIds.length >= 2),
           completeDreamPass: () =>
             Effect.sync(() => {
               completedPasses += 1;
@@ -544,14 +591,14 @@ it.effect(
       yield* Effect.yieldNow;
       yield* Effect.yieldNow;
 
-      const masterRun: OrchestrationV2Run = {
-        id: RunId.make("run-master-5"),
-        threadId: MASTER_THREAD_ID,
-        ordinal: 5,
+      const makeCompletedRun = (id: string, threadId: ThreadId): OrchestrationV2Run => ({
+        id: RunId.make(id),
+        threadId,
+        ordinal: 1,
         providerInstanceId: PROVIDER_INSTANCE_ID,
         modelSelection: master.modelSelection,
         providerThreadId: null,
-        userMessageId: MessageId.make("msg-u-5"),
+        userMessageId: MessageId.make(`msg-${id}`),
         rootNodeId: null,
         activeAttemptId: null,
         status: "completed",
@@ -560,20 +607,47 @@ it.effect(
         completedAt: now,
         checkpointId: null,
         contextHandoffId: null,
-      };
+      });
 
+      // 1. Plain user chat turn in Master must NOT record a dream signal or trigger AutoDream.
       yield* PubSub.publish(pubsub, {
-        id: EventId.make("evt-dream-1"),
+        id: EventId.make("evt-chat-1"),
         threadId: MASTER_THREAD_ID,
         providerInstanceId: PROVIDER_INSTANCE_ID,
         occurredAt: now,
         type: "run.updated",
-        payload: masterRun,
+        payload: makeCompletedRun("run-master-chat-1", MASTER_THREAD_ID),
       });
-
-      yield* Effect.yieldNow;
       yield* Effect.yieldNow;
       yield* runtime.drain;
+      assert.deepEqual(recordedTaskIds, []);
+      assert.isUndefined(dispatched.find((cmd) => cmd.type === "thread.fork"));
+
+      // 2. Tracked top-level thread launched by Master completes -> records signal (does not trigger yet).
+      yield* PubSub.publish(pubsub, {
+        id: EventId.make("evt-tracked-1"),
+        threadId: trackedThreadId,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        occurredAt: now,
+        type: "run.updated",
+        payload: makeCompletedRun("run-tracked-1", trackedThreadId),
+      });
+      yield* Effect.yieldNow;
+      yield* runtime.drain;
+      assert.deepEqual(recordedTaskIds, [trackedThreadId]);
+
+      // 3. Direct delegate_task child of Master completes -> records second signal, triggering AutoDream.
+      yield* PubSub.publish(pubsub, {
+        id: EventId.make("evt-delegate-1"),
+        threadId: delegateThreadId,
+        providerInstanceId: PROVIDER_INSTANCE_ID,
+        occurredAt: now,
+        type: "run.updated",
+        payload: makeCompletedRun("run-master-after-tasks", delegateThreadId),
+      });
+      yield* Effect.yieldNow;
+      yield* runtime.drain;
+      assert.deepEqual(recordedTaskIds, [trackedThreadId, delegateThreadId]);
 
       const forkCmd = dispatched.find((cmd) => cmd.type === "thread.fork");
       assert.isDefined(forkCmd);
@@ -583,16 +657,15 @@ it.effect(
         assert.equal(forkCmd.sideChatKind, "dream");
       }
 
+      // 4. Dream side-chat finishes -> completes lock and resets cycle.
       yield* PubSub.publish(pubsub, {
         id: EventId.make("evt-dream-2"),
         threadId: dreamThreadId,
         providerInstanceId: PROVIDER_INSTANCE_ID,
         occurredAt: now,
         type: "run.updated",
-        payload: { ...masterRun, id: RunId.make("run-dream-1"), threadId: dreamThreadId },
+        payload: makeCompletedRun("run-dream-1", dreamThreadId),
       });
-
-      yield* Effect.yieldNow;
       yield* Effect.yieldNow;
       yield* runtime.drain;
 
