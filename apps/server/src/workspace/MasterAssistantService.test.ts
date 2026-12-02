@@ -103,10 +103,12 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
         "USER.md",
         "MEMORY.md",
         "DREAM.md",
+        "constitution/CONSTITUTION.md",
         "workflows/README.md",
       ]) {
         assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, file)));
       }
+      assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, "constitution")));
       assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, "memory")));
       assert.isTrue(yield* fs.exists(path.join(first.workspaceRoot, "workflows")));
       assert.deepStrictEqual(yield* master.getMasterProjectId, Option.some(first.projectId));
@@ -114,10 +116,17 @@ it.effect("scaffolds master assistant files once without overwriting user edits"
       // Custom user content must never be overwritten on subsequent ensures.
       const soulPath = path.join(first.workspaceRoot, "SOUL.md");
       yield* fs.writeFileString(soulPath, "# Custom Soul\nKeep it concise.\n");
+      const constitutionPath = path.join(first.workspaceRoot, "constitution", "CONSTITUTION.md");
+      yield* fs.writeFileString(constitutionPath, "# User Constitution\nAlways delegate.\n");
 
       const second = yield* master.ensureMasterProject;
       assert.equal(second.projectId, first.projectId);
       assert.equal(yield* fs.readFileString(soulPath), "# Custom Soul\nKeep it concise.\n");
+      const readConstitution = yield* master.readConstitution;
+      assert.isTrue(Option.isSome(readConstitution));
+      if (Option.isSome(readConstitution)) {
+        assert.equal(readConstitution.value.content, "# User Constitution\nAlways delegate.\n");
+      }
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

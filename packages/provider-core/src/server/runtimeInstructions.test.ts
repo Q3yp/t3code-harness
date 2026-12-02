@@ -191,13 +191,35 @@ describe("buildRuntimeInstructions", () => {
       },
     });
     assert.include(withMaster, "<master_assistant>");
-    assert.include(withMaster, "Immutable Master Constitution");
-    assert.include(withMaster, "/home/user/.t3/master");
+    assert.include(withMaster, "Read-only constitution constraint");
+    assert.include(withMaster, "/home/user/.t3/master/constitution/CONSTITUTION.md");
     assert.include(withMaster, "Non-execution boundary");
     assert.include(withMaster, "t3_thread_launch");
     assert.include(withMaster, "delegate_task");
     assert.include(withMaster, "workflows/");
+    assert.include(withMaster, "Layer ownership & single source of truth");
+    assert.include(withMaster, "Write only what models get wrong");
+    assert.include(withMaster, "Principles govern generation");
+    assert.include(withMaster, "pattern-continuation signals");
+    assert.include(withMaster, "Data stays data");
     assert.include(withMaster, "</master_assistant>");
     assert.notInclude(single, "<master_assistant>");
+
+    const withCustomConstitution = buildRuntimeInstructions({
+      harness: "Codex",
+      pullRequestLinking: false,
+      runtimePolicy: {
+        ...base,
+        cwd: "/home/user/.t3/master",
+        masterAssistant: {
+          path: "/home/user/.t3/master",
+          constitutionPath: "/home/user/.t3/master/constitution/CONSTITUTION.md",
+          constitution: "# Custom Constitution\nOnly orchestrate.",
+        },
+      },
+    });
+    assert.include(withCustomConstitution, "Never edit, overwrite, rename, or delete");
+    assert.include(withCustomConstitution, "# Custom Constitution\nOnly orchestrate.");
+    assert.notInclude(withCustomConstitution, "Three-tier orchestration");
   });
 });

@@ -1,5 +1,9 @@
 import { CommandId, ProjectId } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import {
+  DEFAULT_MASTER_CONSTITUTION,
+  MASTER_CONSTITUTION_RELATIVE_PATH,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -49,10 +53,11 @@ const DEFAULT_MASTER_FILES: ReadonlyArray<{
     relativePath: "AGENTS.md",
     content: `# Master Assistant
 
-The server injects the immutable Master Constitution on every turn. This file holds local operating notes that refine how you work without contradicting that Constitution.
+The server loads your read-only Constitution from \`${MASTER_CONSTITUTION_RELATIVE_PATH}\` on every turn. This file holds local operating notes that refine how you work without contradicting that Constitution.
 
 ## Operating Files
 
+- \`${MASTER_CONSTITUTION_RELATIVE_PATH}\`: user-maintained Constitution (read-only to Master; never edit).
 - \`SOUL.md\`: communication tone and style preferences.
 - \`USER.md\`: durable facts, preferences, working patterns, and decision habits about the user.
 - \`MEMORY.md\` & \`memory/\`: durable cross-project memory, project/workspace maps, prompt & orchestration lessons, and reusable custom agent role cards.
@@ -61,6 +66,10 @@ The server injects the immutable Master Constitution on every turn. This file ho
 
 Read these files when relevant, keep them concise and evidence-backed, and prune stale entries.
 `,
+  },
+  {
+    relativePath: MASTER_CONSTITUTION_RELATIVE_PATH,
+    content: `${DEFAULT_MASTER_CONSTITUTION}\n`,
   },
   {
     relativePath: "SOUL.md",
@@ -115,6 +124,9 @@ export class MasterAssistantService extends Context.Service<
   {
     readonly masterRoot: Effect.Effect<string>;
     readonly getMasterProjectId: Effect.Effect<Option.Option<ProjectId>>;
+    readonly readConstitution: Effect.Effect<
+      Option.Option<{ readonly path: string; readonly content: string }>
+    >;
     readonly ensureMasterProject: Effect.Effect<
       { readonly projectId: ProjectId; readonly workspaceRoot: string },
       MasterAssistantError
@@ -195,7 +207,7 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
     yield* fileSystem
       .makeDirectory(workspaceRoot, { recursive: true })
       .pipe(Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })));
-    for (const dirName of ["memory", "workflows"]) {
+    for (const dirName of ["constitution", "memory", "workflows"]) {
       yield* fileSystem
         .makeDirectory(path.join(workspaceRoot, dirName), { recursive: true })
         .pipe(Effect.mapError((cause) => new MasterAssistantError({ workspaceRoot, cause })));
@@ -301,9 +313,27 @@ const makeWithProjects = Effect.fn("MasterAssistantService.makeWithProjects")(fu
     return Option.isSome(workspaceRoot) ? yield* isMasterPath(workspaceRoot.value) : false;
   });
 
+  const readConstitution: MasterAssistantService["Service"]["readConstitution"] = Effect.gen(
+    function* () {
+      const root = yield* masterRoot;
+      const constitutionPath = path.join(root, MASTER_CONSTITUTION_RELATIVE_PATH);
+      return yield* fileSystem.readFileString(constitutionPath).pipe(
+        Effect.map((content) =>
+          content.trim().length > 0
+            ? Option.some({ path: constitutionPath, content })
+            : Option.none<{ readonly path: string; readonly content: string }>(),
+        ),
+        Effect.orElseSucceed(() =>
+          Option.none<{ readonly path: string; readonly content: string }>(),
+        ),
+      );
+    },
+  );
+
   return MasterAssistantService.of({
     masterRoot,
     getMasterProjectId,
+    readConstitution,
     ensureMasterProject,
     isMasterProject,
     isMasterPath,

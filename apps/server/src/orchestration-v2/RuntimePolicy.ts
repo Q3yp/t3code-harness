@@ -220,6 +220,14 @@ export const layerFromProjectStore: Layer.Layer<
           activeWorkspace === null &&
           masterAssistantService !== undefined &&
           (yield* masterAssistantService.isMasterPath(cwd).pipe(Effect.orElseSucceed(() => false)));
+        const masterConstitution =
+          isMasterAssistant && masterAssistantService !== undefined
+            ? Option.getOrUndefined(
+                yield* masterAssistantService.readConstitution.pipe(
+                  Effect.orElseSucceed(() => Option.none()),
+                ),
+              )
+            : undefined;
         const hasAgentWorkspaces =
           (agentWorkspaceCatalog !== undefined &&
             (agentWorkspaceCatalog.workspaces.length > 0 ||
@@ -231,7 +239,19 @@ export const layerFromProjectStore: Layer.Layer<
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
-          ...(isMasterAssistant ? { masterAssistant: { path: cwd } } : {}),
+          ...(isMasterAssistant
+            ? {
+                masterAssistant: {
+                  path: cwd,
+                  ...(masterConstitution === undefined
+                    ? {}
+                    : {
+                        constitutionPath: masterConstitution.path,
+                        constitution: masterConstitution.content,
+                      }),
+                },
+              }
+            : {}),
           ...(hasAgentWorkspaces
             ? {
                 agentWorkspaces: {
