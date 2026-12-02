@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import { describeModelPreset } from "~/modelPresets";
 import { brandProviderInstanceEntries, deriveProviderInstanceEntries } from "~/providerInstances";
 import { serverEnvironment } from "~/state/server";
 import { contextChipAccentWithHueOf } from "~/themePalette";
+import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipPopover } from "../contextChipParts";
 import { ProviderInstanceIcon, providerLogoColor } from "./ProviderInstanceIcon";
 
@@ -85,6 +87,52 @@ function logoAccent(driverKind: ProviderDriverKind | null): string | undefined {
   return (color && contextChipAccentWithHueOf("model", color)) || undefined;
 }
 
+function ModelPresetChipIcons(props: {
+  readonly presentation: ModelPresetChipPresentation;
+  readonly mode: "switch" | "subagent";
+}) {
+  return (
+    <>
+      {props.mode === "subagent" ? <GitBranchIcon aria-hidden="true" /> : null}
+      {props.presentation.driverKind ? (
+        <ProviderInstanceIcon
+          driverKind={props.presentation.driverKind}
+          displayName={props.presentation.providerDisplayName}
+          acpRegistryAgentId={props.presentation.acpRegistryAgentId}
+          acpRegistryIconUrl={props.presentation.acpRegistryIconUrl}
+          className="z-auto"
+          iconClassName="size-[1em]"
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Inert inline preset chip for collapsed composer previews (no nested button or popover). */
+export function InertModelPresetChip(props: {
+  environmentId: EnvironmentId | null;
+  presetName: string;
+  mode: "switch" | "subagent";
+  source: string;
+}) {
+  const presentation = useAtomValue(
+    modelPresetChipPresentationAtom(
+      `${props.environmentId ?? ""}\u0000${props.presetName.toLowerCase()}`,
+    ),
+  );
+  if (!presentation) return props.source;
+  const accent = logoAccent(presentation.driverKind);
+  return (
+    <ContextChip
+      kind="neutral"
+      style={accent ? ({ "--context-chip-accent": accent } as CSSProperties) : undefined}
+    >
+      <ModelPresetChipIcons presentation={presentation} mode={props.mode} />
+      <ContextChipLabel>{presentation.name}</ContextChipLabel>
+    </ContextChip>
+  );
+}
+
 export function ModelPresetChip(props: {
   environmentId: EnvironmentId | null;
   presetName: string;
@@ -99,29 +147,12 @@ export function ModelPresetChip(props: {
   );
   if (!presentation) return props.source;
   const accent = logoAccent(presentation.driverKind);
-  const label = props.mode === "subagent" ? `^${presentation.name}` : `@${presentation.name}`;
   return (
     <ContextChipPopover
       kind="neutral"
       accent={accent}
-      icon={
-        <span className="inline-flex items-center gap-1">
-          {props.mode === "subagent" ? (
-            <GitBranchIcon aria-hidden="true" className="size-[0.95em]" />
-          ) : null}
-          {presentation.driverKind ? (
-            <ProviderInstanceIcon
-              driverKind={presentation.driverKind}
-              displayName={presentation.providerDisplayName}
-              acpRegistryAgentId={presentation.acpRegistryAgentId}
-              acpRegistryIconUrl={presentation.acpRegistryIconUrl}
-              className="z-auto"
-              iconClassName="size-[1em]"
-            />
-          ) : null}
-        </span>
-      }
-      label={label}
+      icon={<ModelPresetChipIcons presentation={presentation} mode={props.mode} />}
+      label={presentation.name}
       accessibleLabel={
         props.mode === "subagent"
           ? gt("Subagent preset {label}", { label: presentation.name })
@@ -137,6 +168,7 @@ export function ModelPresetChip(props: {
             ? gt("Starts a subagent in this thread and reports back to the main agent.")
             : gt("Switches this thread's model when you send.")}
         </p>
+        <p className="font-mono text-xs text-muted-foreground">{props.source}</p>
         <p className="font-mono text-xs text-muted-foreground">{presentation.providerLabel}</p>
       </div>
     </ContextChipPopover>

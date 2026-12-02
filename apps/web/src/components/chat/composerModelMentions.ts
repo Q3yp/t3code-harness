@@ -80,7 +80,7 @@ export function matchComposerModelPresetItems(input: {
     providerDisplayName: display.providerDisplayName,
     acpRegistryAgentId: display.acpRegistryAgentId,
     acpRegistryIconUrl: display.acpRegistryIconUrl,
-    label: input.mode === "subagent" ? `^${display.preset.name}` : `@${display.preset.name}`,
+    label: display.preset.name,
     description: `${display.summaryLabel} · ${display.providerLabel}`,
   }));
 }

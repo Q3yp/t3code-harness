@@ -4031,6 +4031,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 >
                   {prompt.trim() ? (
                     <CollapsedComposerPromptPreview
+                      environmentId={environmentId}
                       prompt={prompt}
                       skills={selectedProviderSkills}
                       contextRecords={composerContextRecords}

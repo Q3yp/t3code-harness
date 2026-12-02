@@ -1,5 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import type { EnvironmentId, ServerProviderSkill } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { fileDisplayName } from "@t3tools/shared/path";
@@ -23,6 +24,7 @@ import type {
 } from "../composerContextPresentation";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
+import { InertModelPresetChip, modelPresetNamesAtom } from "./ModelPresetChip";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { SkillChipIcon } from "./SkillInlineText";
 
@@ -54,27 +56,50 @@ function resolvedContextRecord(
   return entry;
 }
 
+function segmentsWithOffsets(prompt: string) {
+  const result: Array<{
+    readonly segment: ReturnType<typeof splitPromptIntoComposerSegments>[number];
+    readonly offset: number;
+  }> = [];
+  let offset = 0;
+  for (const segment of splitPromptIntoComposerSegments(prompt)) {
+    result.push({ segment, offset });
+    offset += segment.type === "text" ? segment.text.length : segment.source.length;
+  }
+  return result;
+}
+
 /**
  * The draft as the editor's chips, drawn inert: the collapsed row is a single button that
  * expands the composer, so these chips carry no popovers, links or focus stops.
  */
 export function CollapsedComposerPromptPreview(props: {
+  environmentId?: EnvironmentId | null;
   prompt: string;
   skills: ReadonlyArray<ServerProviderSkill>;
   contextRecords: ComposerDraftContextRecords;
   theme: Theme;
 }) {
-  let offset = 0;
-  return splitPromptIntoComposerSegments(props.prompt).map((segment) => {
-    const key = offset;
-    offset += segment.type === "text" ? segment.text.length : segment.source.length;
+  const presetNames = useAtomValue(modelPresetNamesAtom(props.environmentId ?? ""));
+  return segmentsWithOffsets(props.prompt).map(({ segment, offset: key }) => {
     switch (segment.type) {
       case "text":
         return segment.text;
-      // The editor's model/preset chips are popover triggers, which cannot nest in the row's button.
+      // The editor's model chips are popover triggers, which cannot nest in the row's button.
       case "model":
-      case "subagent-preset":
         return segment.source;
+      case "subagent-preset":
+        return presetNames.has(segment.presetName.toLowerCase()) ? (
+          <InertModelPresetChip
+            key={key}
+            environmentId={props.environmentId ?? null}
+            presetName={segment.presetName}
+            mode="subagent"
+            source={segment.source}
+          />
+        ) : (
+          segment.source
+        );
       case "citation":
         return (
           <ContextChip key={key} kind="citation">
@@ -85,6 +110,17 @@ export function CollapsedComposerPromptPreview(props: {
           </ContextChip>
         );
       case "mention":
+        if (segment.source.startsWith("@") && presetNames.has(segment.path.toLowerCase())) {
+          return (
+            <InertModelPresetChip
+              key={key}
+              environmentId={props.environmentId ?? null}
+              presetName={segment.path}
+              mode="switch"
+              source={segment.source}
+            />
+          );
+        }
         return (
           <ContextChipShell
             key={key}
