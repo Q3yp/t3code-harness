@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
@@ -67,16 +68,16 @@ const SAMPLE_OUTPUT = JSON.stringify({
 const encoder = new TextEncoder();
 
 function makeMockSpawner(
-  handler: (command: ChildProcessSpawner.StandardCommand) => {
+  handler: (command: ChildProcess.StandardCommand) => {
     readonly exitCode: number;
     readonly stdout?: string;
     readonly stderr?: string;
   },
 ) {
   return ChildProcessSpawner.make((command) => {
-    const standard = command as ChildProcessSpawner.StandardCommand;
+    const standard = command as ChildProcess.StandardCommand;
     const response = handler(standard);
-    const handle: ChildProcessSpawner.ChildProcessHandle = {
+    const handle = ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(12345),
       exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(response.exitCode)),
       isRunning: Effect.succeed(false),
@@ -87,8 +88,8 @@ function makeMockSpawner(
       all: Stream.empty,
       getInputFd: () => Sink.drain,
       getOutputFd: () => Stream.empty,
-      unref: Effect.void,
-    };
+      unref: Effect.succeed(Effect.void),
+    });
     return Effect.succeed(handle);
   });
 }
@@ -152,7 +153,7 @@ describe("makeAntigravityUsageProbe", () => {
         authMethod: "gemini-api-key",
         environment: {},
         platform: "linux",
-        resolveExecutable: Effect.succeed({ executablePath: "/bin/agy", version: "1.5.20" }),
+        resolveExecutable: Effect.succeedSome({ executablePath: "/bin/agy", version: "1.5.20" }),
       }).pipe(
         Effect.provide(
           Layer.merge(
@@ -184,8 +185,8 @@ describe("makeAntigravityUsageProbe", () => {
         yield* fs.writeFileString(path.join(acpDir, "antigravity-oauth-token"), "token-data");
 
         let spawns = 0;
-        let sawStagedHome: string | undefined;
-        let sawForceFileStorage: string | undefined;
+        let sawStagedHome: unknown;
+        let sawForceFileStorage: unknown;
         const spawner = makeMockSpawner((command) => {
           spawns += 1;
           sawStagedHome = command.options.env?.USERPROFILE;
@@ -198,7 +199,10 @@ describe("makeAntigravityUsageProbe", () => {
           authMethod: "oauth-personal",
           environment: { GEMINI_API_KEY: "should-strip" },
           platform: "win32",
-          resolveExecutable: Effect.succeed({ executablePath: "C:\\agy.exe", version: "1.5.20" }),
+          resolveExecutable: Effect.succeedSome({
+            executablePath: "C:\\agy.exe",
+            version: "1.5.20",
+          }),
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
         const first = yield* probe.probe;
@@ -224,7 +228,7 @@ describe("makeAntigravityUsageProbe", () => {
         authMethod: "oauth-personal",
         environment: {},
         platform: "linux",
-        resolveExecutable: Effect.succeed({ executablePath: "/bin/agy", version: "1.5.20" }),
+        resolveExecutable: Effect.succeedSome({ executablePath: "/bin/agy", version: "1.5.20" }),
       }).pipe(
         Effect.provide(
           Layer.merge(

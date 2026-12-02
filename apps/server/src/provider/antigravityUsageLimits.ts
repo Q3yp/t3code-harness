@@ -15,7 +15,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import type * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -123,7 +125,7 @@ function parseResetTime(
   if (!resetTime || remainingFraction >= 1) return undefined;
   const parsed = Date.parse(resetTime);
   if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
-  return new Date(parsed).toISOString();
+  return DateTime.formatIso(DateTime.makeUnsafe(parsed));
 }
 
 export type ParsedAntigravityUsageResult =
@@ -193,7 +195,7 @@ function buildProbeEnv(baseEnv: NodeJS.ProcessEnv, isolatedHome: string | null):
 }
 
 const collectBoundedStream = Effect.fn("AntigravityUsageProbe.collectBoundedStream")(function* (
-  stream: Stream.Stream<Uint8Array, unknown>,
+  stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
   maxBytes: number,
 ) {
   const chunks: Uint8Array[] = [];
@@ -226,7 +228,7 @@ export interface AntigravityUsageProbeOptions {
   readonly authMethod: AntigravityAuthMethod;
   readonly environment: NodeJS.ProcessEnv;
   readonly platform: NodeJS.Platform;
-  readonly resolveExecutable: Effect.Effect<AntigravityUsageExecutable, unknown>;
+  readonly resolveExecutable: Effect.Effect<Option.Option<AntigravityUsageExecutable>>;
 }
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (
@@ -264,7 +266,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
 
-    const resolved = yield* options.resolveExecutable.pipe(Effect.option);
+    const resolved = yield* options.resolveExecutable;
     if (resolved._tag === "None") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
     }
@@ -396,9 +398,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           ? option.value
           : makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" }),
       ),
-      Effect.catch(() =>
-        Effect.succeed(makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })),
-      ),
+      Effect.orElseSucceed(() => makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" })),
     );
 
     return result;

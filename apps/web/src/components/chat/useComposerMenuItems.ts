@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   matchComposerEnvironmentItems,
+  matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { useAtomValue } from "@effect/atom-react";
@@ -36,7 +37,7 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
-import { useVisibleThreadShells } from "~/state/entities";
+import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
@@ -147,6 +148,7 @@ export function useComposerMenuItems({
   const wantsFiles =
     isPathTrigger && (effectiveAtCategory === "all" || effectiveAtCategory === "path");
   const environmentThreadShells = useVisibleThreadShells(wantsThreads);
+  const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
@@ -303,6 +305,17 @@ export function useComposerMenuItems({
               query: pathTriggerQuery,
               allowEmptyQuery: effectiveAtCategory === "model",
             })
+          : []),
+        ...(wantsFiles
+          ? matchComposerProjectItems({
+              projects,
+              environmentId,
+              query: pathTriggerQuery,
+            }).map((item) => ({
+              ...item,
+              pathKind: "directory" as const,
+              searchTarget: { environmentId, cwd: gitCwd, query: pathTriggerQuery.trim() },
+            }))
           : []),
         ...(wantsFiles
           ? workspaceEntries.entries.map((entry) => ({
