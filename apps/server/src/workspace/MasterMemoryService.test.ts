@@ -61,13 +61,25 @@ it("enforces AutoDream 3 gates (volume, 24h interval, lock)", () => {
   const nowMs = Date.parse("2026-12-02T12:00:00.000Z");
   assert.isFalse(
     MasterMemoryService.shouldTriggerAutoDream(
-      { lastDreamAt: null, eventsSinceDream: 4, completedThreadIds: [], lock: null },
+      {
+        lastDreamAt: null,
+        eventsSinceDream: 4,
+        completedThreadIds: [],
+        lock: null,
+        lastDreamDiff: null,
+      },
       nowMs,
     ),
   );
   assert.isTrue(
     MasterMemoryService.shouldTriggerAutoDream(
-      { lastDreamAt: null, eventsSinceDream: 5, completedThreadIds: [], lock: null },
+      {
+        lastDreamAt: null,
+        eventsSinceDream: 5,
+        completedThreadIds: [],
+        lock: null,
+        lastDreamDiff: null,
+      },
       nowMs,
     ),
   );
@@ -78,6 +90,7 @@ it("enforces AutoDream 3 gates (volume, 24h interval, lock)", () => {
         eventsSinceDream: 10,
         completedThreadIds: [],
         lock: null,
+        lastDreamDiff: null,
       },
       nowMs,
     ),
@@ -89,6 +102,7 @@ it("enforces AutoDream 3 gates (volume, 24h interval, lock)", () => {
         eventsSinceDream: 10,
         completedThreadIds: [],
         lock: { pid: 123, startedAt: "2026-12-02T11:50:00.000Z", claimedThreadIds: [] },
+        lastDreamDiff: null,
       },
       nowMs,
     ),
@@ -100,6 +114,7 @@ it("enforces AutoDream 3 gates (volume, 24h interval, lock)", () => {
         eventsSinceDream: 5,
         completedThreadIds: [],
         lock: { pid: 123, startedAt: "2026-12-02T09:00:00.000Z", claimedThreadIds: [] },
+        lastDreamDiff: null,
       },
       nowMs,
     ),
@@ -265,4 +280,53 @@ it.effect(
         assert.equal(selectorCalls, 3);
       }).pipe(Effect.provide(serviceLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it("builds compact diffs across added, modified, and deleted dream files", () => {
+  const before = new Map<string, string>([
+    ["MEMORY.md", "# Memory\n- old entry\n"],
+    ["memory/stale.md", "obsolete\n"],
+  ]);
+  const after = new Map<string, string>([
+    ["MEMORY.md", "# Memory\n- new entry\n"],
+    ["memory/fresh.md", "---\nname: fresh\n---\nkeep this\n"],
+  ]);
+
+  const diff = MasterMemoryService.buildDreamFileDiff(before, after);
+  assert.isNotNull(diff);
+  assert.include(diff!, "--- MEMORY.md");
+  assert.include(diff!, "- - old entry".replace("- - ", "-- "));
+  assert.include(diff!, "+- new entry");
+  assert.include(diff!, "+++ memory/fresh.md");
+  assert.include(diff!, "--- memory/stale.md\n+++ /dev/null (deleted)");
+  assert.isNull(MasterMemoryService.buildDreamFileDiff(after, after));
+});
+
+it.effect("persists previous-dream diff across back-to-back dream passes", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(path.join(root, "memory"), { recursive: true });
+    yield* fs.writeFileString(path.join(root, "MEMORY.md"), "# Memory\n- old\n");
+
+    const memory = yield* MasterMemoryService.MasterMemoryService;
+
+    // First dream pass sees no prior diff.
+    const firstPass = yield* memory.beginDreamPass(root);
+    assert.isNull(firstPass.lastDreamDiff);
+
+    // Simulate edits made during the first dream pass.
+    yield* fs.writeFileString(path.join(root, "MEMORY.md"), "# Memory\n- updated\n");
+    yield* fs.writeFileString(path.join(root, "memory", "prefs.md"), "# Prefs\nconcise\n");
+    yield* memory.completeDreamPass(root);
+
+    // Queued second dream pass immediately sees the diff produced by the first pass.
+    const secondPass = yield* memory.beginDreamPass(root);
+    assert.isNotNull(secondPass.lastDreamDiff);
+    assert.include(secondPass.lastDreamDiff!, "MEMORY.md");
+    assert.include(secondPass.lastDreamDiff!, "+- updated");
+    assert.include(secondPass.lastDreamDiff!, "memory/prefs.md");
+  }).pipe(Effect.provide(Layer.provideMerge(MasterMemoryService.layer, NodeServices.layer))),
 );

@@ -77,6 +77,7 @@ export function useComposerMenuItems({
   threadPullRequests,
   sideChatAvailable,
   sideChatDisabledReason,
+  offersMasterDream,
   freshSessionAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
@@ -100,6 +101,7 @@ export function useComposerMenuItems({
   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
+  readonly offersMasterDream: boolean;
   readonly freshSessionAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -357,14 +359,16 @@ export function useComposerMenuItems({
                 label: "/btw",
                 description: sideChatDisabledReason ?? gt("Same as /side"),
               },
+            ] as const)
+          : []),
+        ...(offersMasterDream
+          ? ([
               {
                 id: "slash:dream",
                 type: "slash-command",
                 command: "dream",
                 label: "/dream",
-                description:
-                  sideChatDisabledReason ??
-                  gt("Consolidate session learnings into workspace memory docs in a side pass"),
+                description: gt("Consolidate Master memory and workflows in this thread"),
               },
             ] as const)
           : []),

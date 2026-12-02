@@ -1,5 +1,6 @@
 import type { ModelSelection, ThreadId } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { createTwoFilesPatch } from "diff";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -23,6 +24,9 @@ const MEMORY_RECALLED_BODY_MAX_CHARS = 4_000;
 const DREAM_MIN_INTERVAL_MS = 24 * 60 * 60 * 1_000;
 const DREAM_MIN_EVENTS = 5;
 const DREAM_LOCK_STALE_MS = 60 * 60 * 1_000;
+const DREAM_DIFF_MAX_CHARS = 6_000;
+const DREAM_SNAPSHOT_FILE_MAX_BYTES = 64 * 1024;
+const DREAM_ROOT_FILES = ["MEMORY.md", "USER.md", "SOUL.md"] as const;
 const MEMORY_SIDE_QUERY_TIMEOUT = "6 seconds";
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -56,6 +60,7 @@ export interface MasterDreamState {
   readonly eventsSinceDream: number;
   readonly completedThreadIds: ReadonlyArray<string>;
   readonly lock: MasterDreamLock | null;
+  readonly lastDreamDiff: string | null;
 }
 
 export type MasterMemoryRecallResult =
@@ -278,11 +283,59 @@ export function shouldTriggerAutoDream(state: MasterDreamState, nowMs: number): 
   return true;
 }
 
+/**
+ * Computes a compact unified diff of Master's mutable memory/workflow markdown files between
+ * two snapshots so a subsequent (or queued) `/dream` pass sees what the previous pass changed.
+ */
+export function buildDreamFileDiff(
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+  maxChars: number = DREAM_DIFF_MAX_CHARS,
+): string | null {
+  const allPaths = Array.from(new Set([...before.keys(), ...after.keys()])).toSorted();
+  const sections: Array<string> = [];
+
+  for (const relativePath of allPaths) {
+    const prev = before.get(relativePath);
+    const next = after.get(relativePath);
+    if (prev === next) continue;
+    if (prev === undefined && next !== undefined) {
+      const patch = createTwoFilesPatch("/dev/null", relativePath, "", next, "", "", {
+        context: 1,
+      });
+      sections.push(stripDiffPreamble(patch));
+      continue;
+    }
+    if (prev !== undefined && next === undefined) {
+      sections.push(`--- ${relativePath}\n+++ /dev/null (deleted)`);
+      continue;
+    }
+    if (prev !== undefined && next !== undefined) {
+      const patch = createTwoFilesPatch(relativePath, relativePath, prev, next, "", "", {
+        context: 1,
+      });
+      sections.push(stripDiffPreamble(patch));
+    }
+  }
+
+  if (sections.length === 0) return null;
+  const combined = sections.join("\n\n").trim();
+  if (combined.length <= maxChars) return combined;
+  return `${combined.slice(0, maxChars)}\n... [truncated]`;
+}
+
+function stripDiffPreamble(patch: string): string {
+  const lines = patch.replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex((line) => line.startsWith("--- "));
+  return (start >= 0 ? lines.slice(start) : lines).join("\n").trimEnd();
+}
+
 const DEFAULT_DREAM_STATE: MasterDreamState = {
   lastDreamAt: null,
   eventsSinceDream: 0,
   completedThreadIds: [],
   lock: null,
+  lastDreamDiff: null,
 };
 
 function parseStringArray(raw: unknown): ReadonlyArray<string> {
@@ -322,11 +375,16 @@ function parseDreamState(raw: string): MasterDreamState {
             ),
           }
         : null;
+    const lastDreamDiff =
+      typeof parsed.lastDreamDiff === "string" && parsed.lastDreamDiff.trim().length > 0
+        ? parsed.lastDreamDiff
+        : null;
     return {
       lastDreamAt: typeof parsed.lastDreamAt === "string" ? parsed.lastDreamAt : null,
       eventsSinceDream: Math.max(parsedEvents, completedThreadIds.length),
       completedThreadIds,
       lock,
+      lastDreamDiff,
     };
   } catch {
     return DEFAULT_DREAM_STATE;
@@ -359,6 +417,10 @@ export class MasterMemoryService extends Context.Service<
       completedThreadId?: string,
     ) => Effect.Effect<MasterDreamState>;
     readonly tryAcquireDreamLock: (masterRoot: string) => Effect.Effect<boolean>;
+    readonly beginDreamPass: (masterRoot: string) => Effect.Effect<{
+      readonly lastDreamAt: string | null;
+      readonly lastDreamDiff: string | null;
+    }>;
     readonly completeDreamPass: (masterRoot: string) => Effect.Effect<void>;
     readonly releaseDreamLock: (masterRoot: string) => Effect.Effect<void>;
   }
@@ -374,6 +436,8 @@ const make = Effect.gen(function* () {
   const surfacedByThread = new Map<ThreadId, Set<string>>();
   // Serializes .dream-state.json read-modify-write operations per masterRoot across concurrent listeners.
   const dreamStateLocks = new Map<string, Semaphore.Semaphore>();
+  // Pre-dream file snapshots keyed by normalized masterRoot for computing previous-dream diffs.
+  const activeDreamSnapshots = new Map<string, ReadonlyMap<string, string>>();
 
   const dreamStateLockFor = (masterRoot: string): Semaphore.Semaphore => {
     const key = normalizeWorkspacePathKey(masterRoot, path);
@@ -652,6 +716,61 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const snapshotDreamTrackedFiles = Effect.fn("MasterMemoryService.snapshotDreamTrackedFiles")(
+    function* (masterRoot: string) {
+      const snapshot = new Map<string, string>();
+      for (const rootFile of DREAM_ROOT_FILES) {
+        const fullPath = path.join(masterRoot, rootFile);
+        const exists = yield* fileSystem.exists(fullPath).pipe(Effect.orElseSucceed(() => false));
+        if (!exists) continue;
+        const content = yield* readFileHeadString(fullPath, DREAM_SNAPSHOT_FILE_MAX_BYTES);
+        snapshot.set(rootFile, content);
+      }
+      for (const dirName of ["memory", "workflows"] as const) {
+        const dirPath = path.join(masterRoot, dirName);
+        const exists = yield* fileSystem.exists(dirPath).pipe(Effect.orElseSucceed(() => false));
+        if (!exists) continue;
+        const files: Array<{
+          readonly fullPath: string;
+          readonly relativePath: string;
+          readonly mtimeMs: number;
+        }> = [];
+        yield* collectMarkdownFiles(dirPath, masterRoot, files);
+        for (const file of files.slice(0, MEMORY_SCAN_MAX_FILES)) {
+          const content = yield* readFileHeadString(file.fullPath, DREAM_SNAPSHOT_FILE_MAX_BYTES);
+          snapshot.set(file.relativePath, content);
+        }
+      }
+      return snapshot as ReadonlyMap<string, string>;
+    },
+  );
+
+  const beginDreamPass: MasterMemoryService["Service"]["beginDreamPass"] = Effect.fn(
+    "MasterMemoryService.beginDreamPass",
+  )(function* (masterRoot) {
+    return yield* dreamStateLockFor(masterRoot).withPermits(1)(
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const current = yield* readDreamStateUnlocked(masterRoot);
+        const snapshot = yield* snapshotDreamTrackedFiles(masterRoot);
+        activeDreamSnapshots.set(normalizeWorkspacePathKey(masterRoot, path), snapshot);
+        const next: MasterDreamState = {
+          ...current,
+          lock: {
+            pid: current.lock?.pid ?? process.pid,
+            startedAt: current.lock?.startedAt ?? DateTime.formatIso(now),
+            claimedThreadIds: [...current.completedThreadIds],
+          },
+        };
+        yield* writeDreamStateUnlocked(masterRoot, next);
+        return {
+          lastDreamAt: current.lastDreamAt,
+          lastDreamDiff: current.lastDreamDiff,
+        };
+      }),
+    );
+  });
+
   const completeDreamPass: MasterMemoryService["Service"]["completeDreamPass"] = Effect.fn(
     "MasterMemoryService.completeDreamPass",
   )(function* (masterRoot) {
@@ -659,6 +778,13 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const now = yield* DateTime.now;
         const current = yield* readDreamStateUnlocked(masterRoot);
+        const rootKey = normalizeWorkspacePathKey(masterRoot, path);
+        const beforeSnapshot = activeDreamSnapshots.get(rootKey);
+        activeDreamSnapshots.delete(rootKey);
+        const lastDreamDiff =
+          beforeSnapshot === undefined
+            ? current.lastDreamDiff
+            : buildDreamFileDiff(beforeSnapshot, yield* snapshotDreamTrackedFiles(masterRoot));
         const claimed = new Set(current.lock?.claimedThreadIds ?? []);
         // Consume only tasks claimed when this dream started; keep tasks completed while /dream ran.
         const remainingIds =
@@ -670,6 +796,7 @@ const make = Effect.gen(function* () {
           eventsSinceDream: remainingIds.length,
           completedThreadIds: remainingIds,
           lock: null,
+          lastDreamDiff,
         });
       }),
     );
@@ -680,6 +807,7 @@ const make = Effect.gen(function* () {
   )(function* (masterRoot) {
     yield* dreamStateLockFor(masterRoot).withPermits(1)(
       Effect.gen(function* () {
+        activeDreamSnapshots.delete(normalizeWorkspacePathKey(masterRoot, path));
         const current = yield* readDreamStateUnlocked(masterRoot);
         if (current.lock === null) return;
         yield* writeDreamStateUnlocked(masterRoot, { ...current, lock: null });
@@ -694,6 +822,7 @@ const make = Effect.gen(function* () {
     readDreamState,
     recordDreamSignal,
     tryAcquireDreamLock,
+    beginDreamPass,
     completeDreamPass,
     releaseDreamLock,
   });

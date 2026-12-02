@@ -229,22 +229,33 @@ export function parseAtMentionQuery(rawQuery: string): ParsedAtMentionQuery {
 export type SideChatCommandKind = "btw" | "dream";
 
 export const DEFAULT_DREAM_PROMPT =
-  "Consolidate durable memory and documentation from this session.";
+  "Run a 4-phase /dream memory consolidation pass following DREAM.md. Review recent Master activity and tracked threads, update typed memory files under memory/ with YAML frontmatter, prune stale entries, and keep MEMORY.md under 140 lines. Never modify constitution/.";
 
 export function sideChatDefaultTitle(kind: SideChatCommandKind): string {
   return kind === "dream" ? "Dream" : "Side chat";
 }
 
-/** `/side [prompt]`, `/btw [prompt]`, or `/dream [focus]` as the whole message. */
+/** `/side [prompt]` or `/btw [prompt]` as the whole message. */
 export function parseSideChatCommand(
   text: string,
-): { readonly kind: SideChatCommandKind; readonly prompt: string } | null {
-  const match = /^\/(side|btw|dream)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+): { readonly kind: "btw"; readonly prompt: string } | null {
+  const match = /^\/(side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if (!match) return null;
-  const kind: SideChatCommandKind = match[1]!.toLowerCase() === "dream" ? "dream" : "btw";
-  const rawPrompt = match[2]?.trim() ?? "";
   return {
-    kind,
-    prompt: kind === "dream" && rawPrompt.length === 0 ? DEFAULT_DREAM_PROMPT : rawPrompt,
+    kind: "btw",
+    prompt: match[2]?.trim() ?? "",
+  };
+}
+
+/** `/dream [focus]` as the whole message (Master-only inline consolidation pass). */
+export function parseMasterDreamCommand(
+  text: string,
+): { readonly focus: string; readonly prompt: string } | null {
+  const match = /^\/dream(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!match) return null;
+  const focus = match[1]?.trim() ?? "";
+  return {
+    focus,
+    prompt: focus.length > 0 ? focus : DEFAULT_DREAM_PROMPT,
   };
 }

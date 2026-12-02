@@ -1785,7 +1785,6 @@
   "231de3397de8cedd": "0 rader",
   "2324770ba91371ac": "Slutpunktens URL",
   "232ff53186b4deea": "Omedelbart",
-  "2333718d601f9867": "Sammanfatta sessionens insikter i arbetsytans minnesdokument",
   "234136732961387e": "{count, plural, =1 {Utgången terminalkontext skickas inte} other {Utgångna terminalkontexter skickas inte}}",
   "2347343505185c49": "Sökte i filer",
   "23523f286a272f4d": [
@@ -7208,7 +7207,6 @@
   "8a86ede7e9633733": "Den här maskinen är inte länkad till {machine} än. När tråden flyttas länkas de först, med en kod som den här enheten skapar där. Välj vad agenter här får göra där.",
   "8a871fc676f9fc5d": "Glöm en länkad miljö",
   "8a883c4fbc127b68": "Aktiverar automatisk merge för stacken...",
-  "8a8d11fd50fafe59": "Ett köat meddelande kan inte flyttas till en sidochatt. Ta bort /side, /btw eller /dream för att spara det.",
   "8a9ca8a0f2139799": "Arbetsflöden godkända",
   "8aa6404c8018ea67": "T3 Code start",
   "8ab1235557b08956": "Välj vad som ska visas",
@@ -8545,6 +8543,7 @@
   "a42a2e72023007f3": "Läge för Markdown-redigeraren",
   "a42cfd0085b4e0af": "Pull request {pullRequest}",
   "a430c357cb87ebd5": "Det gick inte att skicka användarinmatningen.",
+  "a43580517ab60cad": "Konsolidera Masters minne och arbetsflöden i den här tråden",
   "a4380762611c94e4": "Versionshantering",
   "a43f940915211a99": [
     {

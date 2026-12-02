@@ -1785,7 +1785,6 @@
   "231de3397de8cedd": "0 linhas",
   "2324770ba91371ac": "URL do endpoint",
   "232ff53186b4deea": "Imediatamente",
-  "2333718d601f9867": "Consolidar aprendizados da sessão nos documentos de memória do workspace",
   "234136732961387e": "{count, plural, =1 {O contexto expirado do terminal não será enviado} other {Os contextos expirados do terminal não serão enviados}}",
   "2347343505185c49": "Arquivos pesquisados",
   "23523f286a272f4d": [
@@ -7203,7 +7202,6 @@
   "8a86ede7e9633733": "Esta máquina ainda não está vinculada a {machine}. Ao mover a conversa, elas são vinculadas primeiro, com um código que este dispositivo cria lá. Escolha o que os agentes daqui podem fazer lá.",
   "8a871fc676f9fc5d": "Esquecer um ambiente vinculado",
   "8a883c4fbc127b68": "Ativando o merge automático da pilha...",
-  "8a8d11fd50fafe59": "Uma mensagem na fila não pode ir para um chat paralelo. Remova /side, /btw ou /dream para salvá-la.",
   "8a9ca8a0f2139799": "Workflows aprovados",
   "8aa6404c8018ea67": "Início do T3 Code",
   "8ab1235557b08956": "Escolha o que mostrar",
@@ -8538,6 +8536,7 @@
   "a42a2e72023007f3": "Modo do editor Markdown",
   "a42cfd0085b4e0af": "Pull request {pullRequest}",
   "a430c357cb87ebd5": "Falha ao enviar a resposta.",
+  "a43580517ab60cad": "Consolidar a memória e os fluxos de trabalho do Master nesta conversa",
   "a4380762611c94e4": "Controle de versão",
   "a43f940915211a99": [
     {

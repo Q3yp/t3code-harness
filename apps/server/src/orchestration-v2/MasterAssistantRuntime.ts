@@ -11,6 +11,7 @@ import {
   type ProjectId,
   type RunId,
 } from "@t3tools/contracts";
+import { DEFAULT_DREAM_PROMPT, parseMasterDreamCommand } from "@t3tools/shared/composerTrigger";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -475,43 +476,31 @@ export const make = Effect.gen(function* () {
       const acquired = yield* masterMemory.tryAcquireDreamLock(masterRoot);
       if (!acquired) return;
 
-      const dreamThreadId = ThreadId.make(`thread:auto-dream:${triggerRunId}`);
-      const started = yield* Effect.gen(function* () {
-        yield* orchestrator.dispatch({
-          type: "thread.fork",
-          commandId: CommandId.make(`command:master-auto-dream:fork:${triggerRunId}`),
-          sourceThreadId: masterThreadId,
-          targetThreadId: dreamThreadId,
-          sourcePoint: { type: "latest_stable" },
-          title: "AutoDream consolidation",
-          sideChat: true,
-          sideChatKind: "dream",
-          createdBy: "system",
-          creationSource: "server",
-        });
-        yield* orchestrator.dispatch({
+      // Queue AutoDream directly onto Master's single thread (like an inline skill) so it never races
+      // with active Master turns or concurrent file writes.
+      const started = yield* orchestrator
+        .dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`command:master-auto-dream:prompt:${triggerRunId}`),
-          threadId: dreamThreadId,
+          threadId: masterThreadId,
           messageId: MessageId.make(`message:master-auto-dream:prompt:${triggerRunId}`),
-          text: "Run an AutoDream 4-phase memory consolidation pass following DREAM.md. Review recent Master activity and tracked threads, update typed memory files under memory/ with YAML frontmatter, prune stale entries, and keep MEMORY.md under 140 lines. Never modify constitution/.",
+          text: `/dream ${DEFAULT_DREAM_PROMPT}`,
           attachments: [],
-          dispatchMode: { type: "start_immediately" },
+          dispatchMode: { type: "queue_after_active" },
           createdBy: "system",
           creationSource: "server",
-        });
-        return true;
-      }).pipe(
-        Effect.catchCauseIf(
-          (cause) => !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            Effect.logWarning("Failed to start Master AutoDream consolidation pass", {
-              masterThreadId,
-              dreamThreadId,
-              cause: Cause.pretty(cause),
-            }).pipe(Effect.as(false)),
-        ),
-      );
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("Failed to queue Master AutoDream consolidation pass", {
+                masterThreadId,
+                cause: Cause.pretty(cause),
+              }).pipe(Effect.as(false)),
+          ),
+        );
       if (!started) {
         yield* masterMemory.releaseDreamLock(masterRoot);
       }
@@ -541,6 +530,28 @@ export const make = Effect.gen(function* () {
             return;
           }
           if (isListedThreadLineage(eventThread.value.lineage)) {
+            const runUserMessage = yield* projections
+              .getThreadRecords(eventThread.value.id, ["messages"], {
+                messageIds: [event.payload.userMessageId],
+                turnItemTypes: [],
+              })
+              .pipe(
+                Effect.map(
+                  (records) =>
+                    records.messages.find(
+                      (message) => message.id === event.payload.userMessageId,
+                    ) ?? null,
+                ),
+                Effect.orElseSucceed(() => null),
+              );
+            if (runUserMessage !== null && parseMasterDreamCommand(runUserMessage.text) !== null) {
+              if (status === "completed") {
+                yield* masterMemory.completeDreamPass(masterRoot);
+              } else {
+                yield* masterMemory.releaseDreamLock(masterRoot);
+              }
+              return;
+            }
             // Ordinary Master turns do not count toward AutoDream; they only serve as the idle check point.
             if (status === "completed") {
               yield* maybeTriggerAutoDream(eventThread.value.id, event.payload.id);

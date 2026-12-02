@@ -124,6 +124,7 @@ export function buildComposerSlashCommandItems(
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
     readonly offersSideChat?: boolean;
+    readonly offersMasterDream?: boolean;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
   resolve: MessageResolver = m,
@@ -148,10 +149,6 @@ export function buildComposerSlashCommandItems(
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],
       ["btw", resolve(msg("Same as /side"))],
-      [
-        "dream",
-        resolve(msg("Consolidate session learnings into workspace memory docs in a side pass")),
-      ],
     ] as const) {
       if (!command.includes(query)) continue;
       items.push({
@@ -162,6 +159,15 @@ export function buildComposerSlashCommandItems(
         description,
       });
     }
+  }
+  if (input.offersMasterDream && "dream".includes(query)) {
+    items.push({
+      id: "cmd:dream",
+      type: "slash-command",
+      command: "dream",
+      label: "/dream",
+      description: resolve(msg("Consolidate Master memory and workflows in this thread")),
+    });
   }
   if (input.offersFreshSession && "clear".includes(query)) {
     items.push({
@@ -286,6 +292,7 @@ export function useComposerCommandMenu({
   modelProviders,
   onFreshSession,
   offersSideChat = false,
+  offersMasterDream = false,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -314,6 +321,7 @@ export function useComposerCommandMenu({
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
   readonly offersSideChat?: boolean;
+  readonly offersMasterDream?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -423,6 +431,7 @@ export function useComposerCommandMenu({
           offersUsageLimits,
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
+          offersMasterDream,
           selectedProviderStatus: selectedProviderStatus
             ? {
                 ...selectedProviderStatus,

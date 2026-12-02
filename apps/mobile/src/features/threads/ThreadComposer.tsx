@@ -461,6 +461,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
+    offersMasterDream:
+      project?.isMaster === true &&
+      !props.isDraft &&
+      props.selectedThread.lineage.sideChat !== true,
   });
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,

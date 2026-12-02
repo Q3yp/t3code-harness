@@ -7,6 +7,7 @@ import {
   DEFAULT_DREAM_PROMPT,
   detectComposerTrigger,
   parseAtMentionQuery,
+  parseMasterDreamCommand,
   parseSideChatCommand,
   serializeComposerFileLink,
 } from "./composerTrigger.ts";
@@ -224,7 +225,7 @@ describe("serializeComposerFileLink", () => {
 });
 
 describe("parseSideChatCommand", () => {
-  it("reads an optional prompt after /side, /btw, or /dream", () => {
+  it("reads an optional prompt after /side or /btw", () => {
     expect(parseSideChatCommand("/side")).toEqual({ kind: "btw", prompt: "" });
     expect(parseSideChatCommand("  /SIDE  why does this fail?\nline two ")).toEqual({
       kind: "btw",
@@ -234,22 +235,33 @@ describe("parseSideChatCommand", () => {
       kind: "btw",
       prompt: "check @src/a.ts",
     });
-    expect(parseSideChatCommand("/dream")).toEqual({
-      kind: "dream",
+  });
+
+  it("ignores /dream, other commands, and inline mentions", () => {
+    expect(parseSideChatCommand("/dream")).toBeNull();
+    expect(parseSideChatCommand("/dream focus on memory")).toBeNull();
+    expect(parseSideChatCommand("/sidebar")).toBeNull();
+    expect(parseSideChatCommand("/btwx")).toBeNull();
+    expect(parseSideChatCommand("ask /side later")).toBeNull();
+  });
+});
+
+describe("parseMasterDreamCommand", () => {
+  it("reads an optional focus after /dream", () => {
+    expect(parseMasterDreamCommand("/dream")).toEqual({
+      focus: "",
       prompt: DEFAULT_DREAM_PROMPT,
     });
-    expect(parseSideChatCommand("  /DREAM  prune stale memory\nkeep style prefs ")).toEqual({
-      kind: "dream",
+    expect(parseMasterDreamCommand("  /DREAM  prune stale memory\nkeep style prefs ")).toEqual({
+      focus: "prune stale memory\nkeep style prefs",
       prompt: "prune stale memory\nkeep style prefs",
     });
   });
 
   it("ignores other commands and inline mentions", () => {
-    expect(parseSideChatCommand("/sidebar")).toBeNull();
-    expect(parseSideChatCommand("/btwx")).toBeNull();
-    expect(parseSideChatCommand("/dreaming")).toBeNull();
-    expect(parseSideChatCommand("ask /side later")).toBeNull();
-    expect(parseSideChatCommand("run /dream later")).toBeNull();
+    expect(parseMasterDreamCommand("/dreaming")).toBeNull();
+    expect(parseMasterDreamCommand("/side check this")).toBeNull();
+    expect(parseMasterDreamCommand("run /dream later")).toBeNull();
   });
 });
 

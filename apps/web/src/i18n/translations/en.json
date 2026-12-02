@@ -1785,7 +1785,6 @@
   "231de3397de8cedd": "0 rows",
   "2324770ba91371ac": "Endpoint URL",
   "232ff53186b4deea": "Immediately",
-  "2333718d601f9867": "Consolidate session learnings into workspace memory docs in a side pass",
   "234136732961387e": "{count, plural, =1 {Expired terminal context won't be sent} other {Expired terminal contexts won't be sent}}",
   "2347343505185c49": "Searched files",
   "23523f286a272f4d": [
@@ -7211,7 +7210,6 @@
   "8a86ede7e9633733": "This machine is not linked to {machine} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.",
   "8a871fc676f9fc5d": "Forget a linked environment",
   "8a883c4fbc127b68": "Enabling stack auto-merge...",
-  "8a8d11fd50fafe59": "A queued message can't move to a side chat. Remove /side, /btw, or /dream to save it.",
   "8a9ca8a0f2139799": "Workflows approved",
   "8aa6404c8018ea67": "T3 Code home",
   "8ab1235557b08956": "Choose what to show",
@@ -8546,6 +8544,7 @@
   "a42a2e72023007f3": "Markdown editor mode",
   "a42cfd0085b4e0af": "Pull request {pullRequest}",
   "a430c357cb87ebd5": "Failed to submit user input.",
+  "a43580517ab60cad": "Consolidate Master memory and workflows in this thread",
   "a4380762611c94e4": "Source control",
   "a43f940915211a99": [
     {

@@ -6497,7 +6497,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause:
-          "The permanent Master assistant thread cannot be forked into a second visible thread. Use a side chat (/btw or /dream) or launch a task thread in a target project instead.",
+          "The permanent Master assistant thread cannot be forked into a second visible thread. Use a side chat (/btw), run /dream inline, or launch a task thread in a target project instead.",
       });
     }
     // The fork would copy no worktree path and run in the project checkout.

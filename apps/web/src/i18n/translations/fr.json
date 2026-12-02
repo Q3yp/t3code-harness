@@ -1785,7 +1785,6 @@
   "231de3397de8cedd": "0 ligne",
   "2324770ba91371ac": "URL du point de terminaison",
   "232ff53186b4deea": "Immédiatement",
-  "2333718d601f9867": "Consolider les enseignements de la session dans les documents mémoire de l'espace de travail",
   "234136732961387e": "{count, plural, =1 {Le contexte de terminal expiré ne sera pas envoyé} other {Les contextes de terminal expirés ne seront pas envoyés}}",
   "2347343505185c49": "Fichiers recherchés",
   "23523f286a272f4d": [
@@ -7203,7 +7202,6 @@
   "8a86ede7e9633733": "Cette machine n’est pas encore liée à {machine}. Le déplacement du fil les lie d’abord, avec un code que cet appareil crée là-bas. Choisissez ce que les agents d’ici peuvent y faire.",
   "8a871fc676f9fc5d": "Oublier un environnement associé",
   "8a883c4fbc127b68": "Activation de la fusion automatique de la pile...",
-  "8a8d11fd50fafe59": "Un message en file d'attente ne peut pas être déplacé dans une discussion parallèle. Supprimez /side, /btw ou /dream pour l'enregistrer.",
   "8a9ca8a0f2139799": "Workflows approuvés",
   "8aa6404c8018ea67": "Accueil T3 Code",
   "8ab1235557b08956": "Choisir ce qui s’affiche",
@@ -8538,6 +8536,7 @@
   "a42a2e72023007f3": "Mode de l’éditeur Markdown",
   "a42cfd0085b4e0af": "Pull request {pullRequest}",
   "a430c357cb87ebd5": "Échec de l’envoi de la réponse.",
+  "a43580517ab60cad": "Consolider la mémoire et les workflows de Master dans ce fil",
   "a4380762611c94e4": "Gestion de versions",
   "a43f940915211a99": [
     {

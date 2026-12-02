@@ -111,10 +111,11 @@ Keep each workflow concise, concrete, and updated from real outcomes.
 You are running a \`/dream\` consolidation pass in the Master folder. Never modify anything under \`constitution/\`.
 
 ## Phase 1: Orient
+- If \`<previous_dream_diff>\` is provided in this turn, inspect it first so you build on the previous consolidation pass rather than repeating or undoing it.
 - Inspect \`MEMORY.md\`, \`memory/\`, \`USER.md\`, and \`workflows/\` to see what is currently stored.
 
 ## Phase 2: Gather Signal
-- Review the handed-off Master conversation context and recent Master-launched or active threads via \`t3_thread_list\` (\`allProjects: true\`) and \`t3_thread_read\`.
+- Review this Master conversation and recent Master-launched or active threads via \`t3_thread_list\` (\`allProjects: true\`) and \`t3_thread_read\`.
 - Extract durable signals: user corrections, preferences, recurring decisions, project/workspace changes, prompt-crafting lessons, and reusable custom agent roles. Skip derivable code/git facts and ephemeral debug logs.
 
 ## Phase 3: Consolidate

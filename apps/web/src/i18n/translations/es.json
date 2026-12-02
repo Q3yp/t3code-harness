@@ -1785,7 +1785,6 @@
   "231de3397de8cedd": "0 filas",
   "2324770ba91371ac": "URL del punto de conexión",
   "232ff53186b4deea": "Inmediatamente",
-  "2333718d601f9867": "Consolidar los aprendizajes de la sesión en los documentos de memoria del espacio de trabajo",
   "234136732961387e": "{count, plural, =1 {No se enviará el contexto de terminal caducado} other {No se enviarán los contextos de terminal caducados}}",
   "2347343505185c49": "Archivos buscados",
   "23523f286a272f4d": [
@@ -7200,7 +7199,6 @@
   "8a86ede7e9633733": "Esta máquina aún no está vinculada a {machine}. Al mover el hilo, primero se vinculan con un código que este dispositivo crea allí. Elige qué pueden hacer allí los agentes de aquí.",
   "8a871fc676f9fc5d": "Olvidar un entorno vinculado",
   "8a883c4fbc127b68": "Activando la fusión automática de la pila...",
-  "8a8d11fd50fafe59": "Un mensaje en cola no se puede mover a un chat paralelo. Quita /side, /btw o /dream para guardarlo.",
   "8a9ca8a0f2139799": "Flujos de trabajo aprobados",
   "8aa6404c8018ea67": "Inicio de T3 Code",
   "8ab1235557b08956": "Elige qué mostrar",
@@ -8535,6 +8533,7 @@
   "a42a2e72023007f3": "Modo del editor markdown",
   "a42cfd0085b4e0af": "Pull request {pullRequest}",
   "a430c357cb87ebd5": "No se pudo enviar la respuesta del usuario.",
+  "a43580517ab60cad": "Consolidar la memoria y los flujos de trabajo de Master en este hilo",
   "a4380762611c94e4": "Control de versiones",
   "a43f940915211a99": [
     {

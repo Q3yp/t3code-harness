@@ -13316,5 +13316,6 @@
   "41e145497e2fc33b": "Włącz model wyboru przywoływania pamięci Mastera",
   "884d3fce6d11d4c8": "Model wyboru przywoływania pamięci",
   "d7dd340534807892": "Automatycznie uruchamia w tle 4-etapowy przebieg /dream, gdy Master jest bezczynny po 24 godzinach i 5 ukończonych zleconych zadaniach.",
-  "e04734e85a7c7ba8": "Opcjonalny lekki model wybierający do 5 pasujących plików pamięci na każdą turę Mastera. Gdy jest wyłączony, Master korzysta bezpośrednio z indeksu MEMORY.md i wykazu nagłówków plików."
+  "e04734e85a7c7ba8": "Opcjonalny lekki model wybierający do 5 pasujących plików pamięci na każdą turę Mastera. Gdy jest wyłączony, Master korzysta bezpośrednio z indeksu MEMORY.md i wykazu nagłówków plików.",
+  "a43580517ab60cad": "Skonsoliduj pamięć i przepływy pracy Mastera w tym wątku"
 }

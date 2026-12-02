@@ -106,11 +106,7 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import {
-  isClearComposerCommand,
-  parseSideChatCommand,
-  sideChatDefaultTitle,
-} from "@t3tools/shared/composerTrigger";
+import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -534,14 +530,15 @@ export function useThreadComposerState(input: {
       );
       return;
     }
-    // A queued message stays in its thread, so saving `/side` or `/dream` would send it to main.
+    // A queued message stays in its thread, so saving `/side` or `/btw` would send it to main.
     if (parseSideChatCommand(text)) {
       Dialog.alert(
         m(msg("Queued message not updated")),
         m(
-          msg(
-            "A queued message can't move to a side chat. Remove /side, /btw, or /dream to save it.",
-          ),
+          msg("A queued message can't move to a side chat. Remove {side} or {btw} to save it.", {
+            side: "/side",
+            btw: "/btw",
+          }),
         ),
       );
       return;
@@ -702,13 +699,12 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    // A redirect's text answers its approval, so `/side` or `/dream` there is that text, not the command.
+    // A redirect's text answers its approval, so `/side` or `/btw` there is that text, not the command.
     const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(m(msg("Side chat not started")), sideChatUnavailableReason);
       } else if (
-        sideChatCommand.kind === "btw" &&
         sideChatCommand.prompt.length === 0 &&
         attachments.length === 0 &&
         (draft.context?.records.length ?? 0) === 0
@@ -749,15 +745,11 @@ export function useThreadComposerState(input: {
                 uploadedComposerContext(draft.context, attachments, prepared.attachments),
               ),
               attachments: prepared.attachments,
-              titleSeed:
-                sideChatCommand.kind === "dream"
-                  ? sideChatDefaultTitle("dream")
-                  : deriveThreadTitleSeed({ text: sideChatCommand.prompt, attachments }, m),
+              titleSeed: deriveThreadTitleSeed({ text: sideChatCommand.prompt, attachments }, m),
             },
             {
               runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
               modelSelection,
-              ...(sideChatCommand.kind === "dream" ? { sideChatKind: "dream" as const } : {}),
             },
           );
         });

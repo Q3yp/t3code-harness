@@ -1784,7 +1784,6 @@
   "231de3397de8cedd": "0 Zeilen",
   "2324770ba91371ac": "Endpunkt-URL",
   "232ff53186b4deea": "Sofort",
-  "2333718d601f9867": "Erkenntnisse dieser Sitzung in einem Nebendurchlauf in die Workspace-Speicherdokumente übernehmen",
   "234136732961387e": "{count, plural, =1 {Abgelaufener Terminal-Kontext wird nicht gesendet} other {Abgelaufene Terminal-Kontexte werden nicht gesendet}}",
   "2347343505185c49": "Dateien durchsucht",
   "23523f286a272f4d": [
@@ -7207,7 +7206,6 @@
   "8a86ede7e9633733": "Dieser Rechner ist noch nicht mit {machine} verknüpft. Beim Verschieben werden beide zuerst verknüpft, mit einem Code, den dieses Gerät dort erstellt. Wähle, was Agenten von hier dort tun dürfen.",
   "8a871fc676f9fc5d": "Verknüpfte Umgebung entfernen",
   "8a883c4fbc127b68": "Auto-Merge für den Stack wird aktiviert...",
-  "8a8d11fd50fafe59": "Eine eingereihte Nachricht kann nicht in einen Side-Chat verschoben werden. Entferne /side, /btw oder /dream zum Speichern.",
   "8a9ca8a0f2139799": "Workflows genehmigt",
   "8aa6404c8018ea67": "T3-Code-Startseite",
   "8ab1235557b08956": "Wähle, was angezeigt wird",
@@ -8540,6 +8538,7 @@
   "a42a2e72023007f3": "Modus des Markdown-Editors",
   "a42cfd0085b4e0af": "Pull Request {pullRequest}",
   "a430c357cb87ebd5": "Benutzereingabe konnte nicht übermittelt werden.",
+  "a43580517ab60cad": "Master-Erinnerungen und Workflows in diesem Thread konsolidieren",
   "a4380762611c94e4": "Versionskontrolle",
   "a43f940915211a99": [
     {

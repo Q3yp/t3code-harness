@@ -499,7 +499,7 @@ export function useComposerSend(input: ComposerSendInput) {
       ? detachedOverride.sendContext
       : composerRef.current?.getSendContext();
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
-    // `/side`, `/btw`, and `/dream` beat an open question and a plan follow-up, which would send the text to main.
+    // `/side` and `/btw` beat an open question and a plan follow-up, which would send the text to main.
     const sideChatCommand =
       sendCtx && !directAnnotation && !queuedRunEdit.isEditing
         ? parseSideChatCommand(promptAtSend)
@@ -721,9 +721,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }
       }
       const started = await settlePromise(async () => {
-        const startOptions: SideChatStartOptions | undefined =
-          sideChatCommand.kind === "dream" ? { kind: "dream" } : undefined;
-        if (!hasSendableContent) return onSideChat(undefined, startOptions);
+        if (!hasSendableContent) return onSideChat(undefined);
         const attachments = await prepareTurnAttachments({
           environmentId,
           attachments: snapshot.attachments,
@@ -733,24 +731,20 @@ export function useComposerSend(input: ComposerSendInput) {
         // `onSideChat` forks the thread on screen, which may have changed during the upload.
         if (currentRouteThreadKeyRef.current !== routeThreadKey) return false;
         const attachmentIds = boundAttachmentIds(attachments, snapshot.attachments);
-        return onSideChat(
-          {
-            attachments,
-            ...withMessageContext({
-              text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-              context: buildMessageContext({
-                ...snapshot,
-                attachments: snapshot.attachments.map((attachment, index) => ({
-                  attachment,
-                  attachmentId: attachmentIds[index]!,
-                })),
-              }),
+        return onSideChat({
+          attachments,
+          ...withMessageContext({
+            text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+            context: buildMessageContext({
+              ...snapshot,
+              attachments: snapshot.attachments.map((attachment, index) => ({
+                attachment,
+                attachmentId: attachmentIds[index]!,
+              })),
             }),
-            titleSeed:
-              sideChatCommand.kind === "dream" ? "Dream" : deriveComposerSendTitle(snapshot),
-          },
-          startOptions,
-        );
+          }),
+          titleSeed: deriveComposerSendTitle(snapshot),
+        });
       }).finally(() => {
         sendInFlightRef.current = false;
       });
@@ -875,16 +869,14 @@ export function useComposerSend(input: ComposerSendInput) {
       appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.settings.modelPresets ??
       [];
     if (queuedRunEdit.isEditing) {
-      // A queued message stays in its thread, so saving `/side`, `/dream`, or `^preset` would send it to main.
+      // A queued message stays in its thread, so saving `/side`, `/btw`, or `^preset` would send it to main.
       if (!directAnnotation && parseSideChatCommand(promptAtSend) !== null) {
         toastManager.add(
           stackedThreadToast({
             type: "warning",
             title: m(msg("Queued message not updated")),
             description: m(
-              msg(
-                "A queued message can't move to a side chat. Remove /side, /btw, or /dream to save it.",
-              ),
+              msg("A queued message can't move to a side chat. Remove /side or /btw to save it."),
             ),
           }),
         );

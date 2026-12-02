@@ -119,7 +119,7 @@ describe("mobile slash commands", () => {
     expect(build(true, false)).toEqual([]);
   });
 
-  it("offers /side, /btw, and /dream at the message start when side chats are enabled", () => {
+  it("offers /side and /btw for side chats, and /dream only for Master threads", () => {
     const ids = buildComposerSlashCommandItems({
       query: "",
       atMessageStart: true,
@@ -127,7 +127,7 @@ describe("mobile slash commands", () => {
       offersSideChat: true,
       selectedProviderStatus: null,
     }).map((item) => item.id);
-    expect(ids).toEqual(["cmd:model", "cmd:side", "cmd:btw", "cmd:dream"]);
+    expect(ids).toEqual(["cmd:model", "cmd:side", "cmd:btw"]);
 
     expect(
       buildComposerSlashCommandItems({
@@ -135,6 +135,17 @@ describe("mobile slash commands", () => {
         atMessageStart: true,
         hasThread: true,
         offersSideChat: true,
+        selectedProviderStatus: null,
+      }).map((item) => item.id),
+    ).toEqual([]);
+
+    expect(
+      buildComposerSlashCommandItems({
+        query: "dre",
+        atMessageStart: true,
+        hasThread: true,
+        offersSideChat: true,
+        offersMasterDream: true,
         selectedProviderStatus: null,
       }).map((item) => item.id),
     ).toEqual(["cmd:dream"]);
